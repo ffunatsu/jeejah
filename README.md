@@ -1,56 +1,64 @@
-# JeeJah
+# jeejah
 
-An nREPL server for [Fennel](https://fennel-lang.org).
+Minimal, portable nREPL server for Lua (5.1 - 5.4) and LuaJIT.
 
-**Notice**: this project is looking for a new maintainer.
+## Features
 
-## A what now?
-
-The [nREPL protocol](https://nrepl.org/nrepl/index.html#_why_nrepl)
-allows developers to embed a server in their programs to which
-external programs can connect for development, debugging, etc.
-
-The original implementation of the protocol was written in Clojure,
-and many clients assume they will connect to a Clojure server; however
-the protocol is quite agnostic about what language is being
-evaluated. It supports evaluating snippets of code or whole files with
-`print` and `io.write` redirected back to the connected client.
-
-This library was originally written to add Emacs support to
-[Bussard](https://gitlab.com/technomancy/bussard), a spaceflight
-programming game.
-
-Currently mainly tested with [monroe](https://github.com/sanel/monroe/)
-Other clients exist for Vim, Eclipse, and VS Code, as well as several
-independent command-line clients; however these may require some
-adaptation to work with Jeejah. If you try your favorite client and
-find that it makes Clojure-specific assumptions, please report a bug
-with it so that it can gracefully degrade when those assumptions don't
-hold.
-
-## Installation
-
-The pure-Lua dependencies are included (`bencode`, and `fennel`) but
-you will need to install `luasocket` yourself. Try installing it using
-your system package manager first. If your operating system does not
-provide it, you can install it using LuaRocks:
-
-    $ luarocks install --local luasocket
-
-Note that [LÖVE](https://love2d.org) ships with its own copy of
-luasocket, so there is no need to install it there.
-
-Run `make` to create `jeejah` in the checkout; use `make install` to
-put it in `PREFIX`.
+- Pure Lua protocol & bencode implementation (`jeejah.lua`, `bencode.lua`)
+- Built-in `ffi_socket.lua` fallback for LuaJIT (Windows / Linux / macOS) when `luasocket` is not installed
+- Supports both **Lua** and **Fennel** evaluation (with per-session `local` persistence via `fennel.repl`)
+- Non-blocking `server().step(0)` API for embedding in game loops (e.g. LÖVE / Love2D)
 
 ## Usage
 
-You can launch a standalone nREPL server:
+### CLI
 
-    $ ./jeejah $PORT
+```sh
+# LuaJIT (no external dependencies required)
+luajit main.lua --port 7888 -f
 
-## License
+# Standard Lua (requires luasocket)
+lua main.lua --port 7888 -f
+```
 
-Copyright © 2016-2025 Phil Hagelberg and contributors
+Options:
+- `--port`, `-p`: Port to listen on (default: `7888`)
+- `--host`, `-h`: Host to bind (default: `127.0.0.1`)
+- `--fennel`, `-f`: Enable Fennel mode
+- `--quiet`, `-q`: Suppress startup message
+- `--debug`, `-d`: Print nREPL debug logs to stderr
 
-Distributed under the MIT license; see file LICENSE
+### Library
+
+```lua
+local jeejah = require("jeejah")
+
+-- Blocking
+jeejah.start(7888, { fennel = true })
+```
+
+### LÖVE (Love2D)
+
+```lua
+local jeejah = require("jeejah")
+local nrepl
+
+function love.load()
+   nrepl = assert(jeejah.server(7888, { fennel = true }))
+end
+
+function love.update(dt)
+   if nrepl then nrepl.step(0) end
+end
+
+function love.quit()
+   if nrepl then nrepl.close() end
+end
+```
+
+## Tests
+
+```sh
+lua test.lua
+luajit test.lua
+```
