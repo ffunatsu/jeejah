@@ -61,6 +61,10 @@ assert_eq(r_eval_lua[2].status[1], "done", "lua eval done")
 if state.fennel then
    local r_eval_fnl = run_op({ op = "eval", id = "5", session = sid, code = "(+ 10 20)" })
    assert_eq(r_eval_fnl[1].value, "30", "fennel eval value")
+
+   run_op({ op = "eval", id = "5b", session = sid, code = "(local a 42)" })
+   local r_local = run_op({ op = "eval", id = "5c", session = sid, code = "a" })
+   assert_eq(r_local[1].value, "42", "fennel local persists across eval")
 end
 
 -- eval error

@@ -5,6 +5,7 @@ local port = 7888
 local host = "127.0.0.1"
 local use_fennel = false
 local quiet = false
+local debug = false
 
 local i = 1
 while i <= #arg do
@@ -19,6 +20,8 @@ while i <= #arg do
       use_fennel = true
    elseif a == "--quiet" or a == "-q" then
       quiet = true
+   elseif a == "--debug" or a == "-d" then
+      debug = true
    end
    i = i + 1
 end
@@ -27,6 +30,7 @@ local ok, err = jeejah.start(port, {
    host = host,
    fennel = use_fennel,
    quiet = quiet,
+   debug = debug,
 })
 
 if not ok then

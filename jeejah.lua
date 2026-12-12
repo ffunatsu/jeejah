@@ -55,6 +55,52 @@ local function eval_lua(code, env)
    return pcall(fn)
 end
 
+local function get_fennel_repl(state, session_id)
+   local key = session_id or "__default__"
+   if state.fennel_repls[key] then
+      return state.fennel_repls[key]
+   end
+
+   local fennel_mod = state.fennel
+   local repl_state = { last_values = nil, last_err = nil }
+
+   local co = coroutine.create(function()
+      fennel_mod.repl({
+         env = state.env,
+         readChunk = function()
+            return coroutine.yield()
+         end,
+         onValues = function(vals)
+            repl_state.last_values = vals
+         end,
+         onError = function(err_type, err_msg)
+            repl_state.last_err = tostring(err_type) .. ": " .. tostring(err_msg)
+         end,
+         pp = fennel_mod.view,
+      })
+   end)
+   coroutine.resume(co)
+
+   repl_state.eval = function(code)
+      repl_state.last_values = nil
+      repl_state.last_err = nil
+      local ok, res = coroutine.resume(co, code .. "\n")
+      if not ok then
+         return false, res
+      end
+      if repl_state.last_err then
+         return false, repl_state.last_err
+      end
+      if repl_state.last_values then
+         return true, table.concat(repl_state.last_values, " ")
+      end
+      return true, "nil"
+   end
+
+   state.fennel_repls[key] = repl_state
+   return repl_state
+end
+
 local function eval_code(state, code, msg)
    local use_fennel = state.opts.fennel
    if msg.fennel ~= nil then
@@ -63,11 +109,8 @@ local function eval_code(state, code, msg)
 
    local fennel_mod = state.fennel
    if use_fennel and fennel_mod then
-      local eval_opts = {
-         env = state.env,
-         filename = msg.file or "nrepl",
-      }
-      return pcall(fennel_mod.eval, code, eval_opts)
+      local repl = get_fennel_repl(state, msg.session)
+      return repl.eval(code)
    else
       return eval_lua(code, state.env)
    end
@@ -121,6 +164,7 @@ function M.new_state(opts)
       env = env,
       fennel = fennel_mod,
       sessions = {},
+      fennel_repls = {},
       id_counter = 0,
    }
 end
@@ -137,6 +181,9 @@ local SUPPORTED_OPS = {
 }
 
 function M.handle_message(state, msg, send_fn)
+   if state.opts.debug then
+      io.stderr:write("[jeejah recv] op=" .. tostring(msg.op) .. " id=" .. tostring(msg.id) .. " code=" .. tostring(msg.code) .. "\n")
+   end
    local op = msg.op
    if op == "clone" then
       local sid = generate_id(state)
@@ -175,6 +222,9 @@ function M.handle_message(state, msg, send_fn)
          if not eval_res[1] then
             return nil, eval_res[2]
          end
+         if type(eval_res[2]) == "string" and state.opts.fennel and msg.fennel ~= 0 then
+            return true, eval_res[2]
+         end
          return true, format_values(state.fennel, unpack_fn(eval_res, 2))
       end)
 
@@ -201,7 +251,14 @@ function M.handle_message(state, msg, send_fn)
 end
 
 function M.server(port, opts)
-   local socket = require("socket")
+   local ok_sock, socket = pcall(require, "socket")
+   if not ok_sock then
+      if type(jit) == "table" then
+         socket = require("ffi_socket")
+      else
+         return nil, "luasocket ('socket' module) is required on standard Lua (or run with LuaJIT)"
+      end
+   end
    opts = opts or {}
    port = port or 7888
    local host = opts.host or "127.0.0.1"
@@ -268,9 +325,35 @@ function M.server(port, opts)
                if msgs then
                   buffers[sock] = rest
                   local function send_fn(reply)
+                     if opts.debug then
+                        io.stderr:write("[jeejah send] id=" .. tostring(reply.id) .. " status=" .. tostring(reply.status and table.concat(reply.status, ",") or "") .. " value=" .. tostring(reply.value) .. " err=" .. tostring(reply.err) .. "\n")
+                     end
                      local encoded, enc_err = bencode.encode(reply)
                      if encoded then
-                        sock:send(encoded)
+                        sock:settimeout(nil)
+                        local idx = 1
+                        local total = #encoded
+                        while idx <= total do
+                           local sent, send_err, last = sock:send(encoded:sub(idx))
+                           if sent and sent > 0 then
+                              idx = idx + sent
+                           elseif send_err == "timeout" then
+                              if last and last > 0 then
+                                 idx = idx + last
+                              else
+                                 socket.sleep(0.001)
+                              end
+                           else
+                              if opts.debug then
+                                 io.stderr:write("[jeejah send err] " .. tostring(send_err) .. "\n")
+                              end
+                              break
+                           end
+                        end
+                        sock:settimeout(0)
+                        if opts.debug then
+                           io.stderr:write("[jeejah sent] bytes=" .. tostring(idx - 1) .. "/" .. tostring(total) .. "\n")
+                        end
                      elseif opts.debug then
                         io.stderr:write("jeejah encode error: " .. tostring(enc_err) .. "\n")
                      end
