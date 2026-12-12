@@ -1,219 +1,5 @@
-#!/usr/bin/env lua
 -- SPDX-License-Identifier: MIT
 -- SPDX-FileCopyrightText: Calvin Rose and contributors
-package.preload["fennel.binary"] = package.preload["fennel.binary"] or function(...)
-  local fennel = require("fennel")
-  local _946_ = require("fennel.utils")
-  local copy = _946_["copy"]
-  local warn = _946_["warn"]
-  local function shellout(command)
-    local f = io.popen(command)
-    local stdout = f:read("*all")
-    return (f:close() and stdout)
-  end
-  local function execute(cmd)
-    local _947_0 = os.execute(cmd)
-    if (_947_0 == 0) then
-      return true
-    elseif (_947_0 == true) then
-      return true
-    end
-  end
-  local function string__3ec_hex_literal(characters)
-    local _949_
-    do
-      local tbl_17_ = {}
-      local i_18_ = #tbl_17_
-      for character in characters:gmatch(".") do
-        local val_19_ = ("0x%02x"):format(string.byte(character))
-        if (nil ~= val_19_) then
-          i_18_ = (i_18_ + 1)
-          tbl_17_[i_18_] = val_19_
-        end
-      end
-      _949_ = tbl_17_
-    end
-    return table.concat(_949_, ", ")
-  end
-  local c_shim = "#ifdef __cplusplus\nextern \"C\" {\n#endif\n#include <lauxlib.h>\n#include <lua.h>\n#include <lualib.h>\n#ifdef __cplusplus\n}\n#endif\n#include <signal.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n\n#if LUA_VERSION_NUM == 501\n  #define LUA_OK 0\n#endif\n\n/* Copied from lua.c */\n\nstatic lua_State *globalL = NULL;\n\nstatic void lstop (lua_State *L, lua_Debug *ar) {\n  (void)ar;  /* unused arg. */\n  lua_sethook(L, NULL, 0, 0);  /* reset hook */\n  luaL_error(L, \"interrupted!\");\n}\n\nstatic void laction (int i) {\n  signal(i, SIG_DFL); /* if another SIGINT happens, terminate process */\n  lua_sethook(globalL, lstop, LUA_MASKCALL | LUA_MASKRET | LUA_MASKCOUNT, 1);\n}\n\nstatic void createargtable (lua_State *L, char **argv, int argc, int script) {\n  int i, narg;\n  if (script == argc) script = 0;  /* no script name? */\n  narg = argc - (script + 1);  /* number of positive indices */\n  lua_createtable(L, narg, script + 1);\n  for (i = 0; i < argc; i++) {\n    lua_pushstring(L, argv[i]);\n    lua_rawseti(L, -2, i - script);\n  }\n  lua_setglobal(L, \"arg\");\n}\n\nstatic int msghandler (lua_State *L) {\n  const char *msg = lua_tostring(L, 1);\n  if (msg == NULL) {  /* is error object not a string? */\n    if (luaL_callmeta(L, 1, \"__tostring\") &&  /* does it have a metamethod */\n        lua_type(L, -1) == LUA_TSTRING)  /* that produces a string? */\n      return 1;  /* that is the message */\n    else\n      msg = lua_pushfstring(L, \"(error object is a %%s value)\",\n                            luaL_typename(L, 1));\n  }\n  /* Call debug.traceback() instead of luaL_traceback() for Lua 5.1 compat. */\n  lua_getglobal(L, \"debug\");\n  lua_getfield(L, -1, \"traceback\");\n  /* debug */\n  lua_remove(L, -2);\n  lua_pushstring(L, msg);\n  /* original msg */\n  lua_remove(L, -3);\n  lua_pushinteger(L, 2);  /* skip this function and traceback */\n  lua_call(L, 2, 1); /* call debug.traceback */\n  return 1;  /* return the traceback */\n}\n\nstatic int docall (lua_State *L, int narg, int nres) {\n  int status;\n  int base = lua_gettop(L) - narg;  /* function index */\n  lua_pushcfunction(L, msghandler);  /* push message handler */\n  lua_insert(L, base);  /* put it under function and args */\n  globalL = L;  /* to be available to 'laction' */\n  signal(SIGINT, laction);  /* set C-signal handler */\n  status = lua_pcall(L, narg, nres, base);\n  signal(SIGINT, SIG_DFL); /* reset C-signal handler */\n  lua_remove(L, base);  /* remove message handler from the stack */\n  return status;\n}\n\nint main(int argc, char *argv[]) {\n lua_State *L = luaL_newstate();\n luaL_openlibs(L);\n createargtable(L, argv, argc, 0);\n\n static const unsigned char lua_loader_program[] = {\n%s\n};\n  if(luaL_loadbuffer(L, (const char*)lua_loader_program,\n                     sizeof(lua_loader_program), \"%s\") != LUA_OK) {\n    fprintf(stderr, \"luaL_loadbuffer: %%s\\n\", lua_tostring(L, -1));\n    lua_close(L);\n    return 1;\n  }\n\n  /* lua_bundle */\n  lua_newtable(L);\n  static const unsigned char lua_require_1[] = {\n  %s\n  };\n  lua_pushlstring(L, (const char*)lua_require_1, sizeof(lua_require_1));\n  lua_setfield(L, -2, \"%s\");\n\n%s\n\n  if (docall(L, 1, LUA_MULTRET)) {\n    const char *errmsg = lua_tostring(L, 1);\n    if (errmsg) {\n      fprintf(stderr, \"%%s\\n\", errmsg);\n    }\n    lua_close(L);\n    return 1;\n  }\n  lua_close(L);\n  return 0;\n}"
-  local function file__3elua(filename, options)
-    local f = nil
-    if (filename == "-") then
-      f = io.stdin
-    else
-      f = assert(io.open(filename, "rb"))
-    end
-    local lua_code = nil
-    if filename:find("%.luac?$") then
-      lua_code = f:read("*a")
-    else
-      lua_code = fennel["compile-string"](f:read("*a"), options)
-    end
-    f:close()
-    return lua_code
-  end
-  local function module_name(open, rename, used_renames)
-    local require_name = nil
-    do
-      local _953_0 = rename[open]
-      if (nil ~= _953_0) then
-        local renamed = _953_0
-        used_renames[open] = true
-        require_name = renamed
-      else
-        local _ = _953_0
-        require_name = open
-      end
-    end
-    return (require_name:sub(1, 1) .. require_name:sub(2):gsub("_", "."))
-  end
-  local function native_loader(native, _3foptions)
-    local opts = (_3foptions or {["rename-modules"] = {}})
-    local rename = (opts["rename-modules"] or {})
-    local used_renames = {}
-    local nm = (os.getenv("NM") or "nm")
-    local out = {"  /* native libraries */"}
-    for _, path in ipairs(native) do
-      local opens = {}
-      for open in shellout((nm .. " " .. path)):gmatch("[^dDt] _?luaopen_([%a%p%d]+)") do
-        table.insert(opens, open)
-      end
-      if (nil == opens[1]) then
-        warn((("Native module %s did not contain any luaopen_* symbols. " .. "Did you mean to use --native-library instead of --native-module?")):format(path))
-      end
-      for _0, open in ipairs(opens) do
-        table.insert(out, ("  int luaopen_%s(lua_State *L);"):format(open))
-        table.insert(out, ("  lua_pushcfunction(L, luaopen_%s);"):format(open))
-        table.insert(out, ("  lua_setfield(L, -2, \"%s\");\n"):format(module_name(open, rename, used_renames)))
-      end
-    end
-    for key, val in pairs(rename) do
-      if not used_renames[key] then
-        warn((("unused --rename-native-module %s %s argument. " .. "Did you mean to include a native module?")):format(key, val))
-      end
-    end
-    return table.concat(out, "\n")
-  end
-  local function file__3ec(filename, native, options)
-    local basename = filename:gsub("(.*[\\/])(.*)", "%2")
-    local basename_noextension = (basename:match("(.+)%.") or basename)
-    local dotpath = filename:gsub("^%.%/", ""):gsub("[\\/]", ".")
-    local dotpath_noextension = (dotpath:match("(.+)%.") or dotpath)
-    local fennel_loader = nil
-    local _957_
-    do
-      _957_ = "(do (local bundle_2_ ...) (fn loader_3_ [name_4_] (case (or (. bundle_2_ name_4_) (. bundle_2_ (.. name_4_ \".init\"))) (where mod_5_ (= \"function\" (type mod_5_))) mod_5_ (where mod_5_ (= \"string\" (type mod_5_))) (assert (if (= _VERSION \"Lua 5.1\") (loadstring mod_5_ name_4_) (load mod_5_ name_4_))) nil (values nil (: \"\n\\tmodule '%%s' not found in fennel bundle\" \"format\" name_4_)))) (table.insert (or package.loaders package.searchers) 2 loader_3_) ((assert (loader_3_ \"%s\")) ((or unpack table.unpack) arg)))"
-    end
-    fennel_loader = _957_:format(dotpath_noextension)
-    local lua_loader = fennel["compile-string"](fennel_loader)
-    local _958_ = options
-    local rename_modules = _958_["rename-modules"]
-    return c_shim:format(string__3ec_hex_literal(lua_loader), basename_noextension, string__3ec_hex_literal(file__3elua(filename, options)), dotpath_noextension, native_loader(native, {["rename-modules"] = rename_modules}))
-  end
-  local function write_c(filename, native, options)
-    local out_filename = (filename .. "_binary.c")
-    local f = assert(io.open(out_filename, "w+"))
-    f:write(file__3ec(filename, native, options))
-    f:close()
-    return out_filename
-  end
-  local function compile_binary(lua_c_path, executable_name, static_lua, lua_include_dir, native)
-    local cc = (os.getenv("CC") or "cc")
-    local rdynamic, bin_extension, ldl_3f = nil, nil, nil
-    local _960_
-    do
-      local _959_0 = shellout((cc .. " -dumpmachine"))
-      if (nil ~= _959_0) then
-        _960_ = _959_0:match("mingw")
-      else
-        _960_ = _959_0
-      end
-    end
-    if _960_ then
-      rdynamic, bin_extension, ldl_3f = "", ".exe", false
-    else
-      rdynamic, bin_extension, ldl_3f = "-rdynamic", "", true
-    end
-    local compile_command = nil
-    local _963_
-    if ldl_3f then
-      _963_ = "-ldl"
-    else
-      _963_ = ""
-    end
-    compile_command = {cc, "-Os", lua_c_path, table.concat(native, " "), static_lua, rdynamic, "-lm", _963_, "-o", (executable_name .. bin_extension), "-I", lua_include_dir, os.getenv("CC_OPTS")}
-    if os.getenv("FENNEL_DEBUG") then
-      print("Compiling with", table.concat(compile_command, " "))
-    end
-    if not execute(table.concat(compile_command, " ")) then
-      print("Failed:", table.concat(compile_command, " "))
-      print("Ensure CC is set to the C compiler you intend to use.")
-      os.exit(1)
-    end
-    if not os.getenv("FENNEL_DEBUG") then
-      os.remove(lua_c_path)
-    end
-    return os.exit(0)
-  end
-  local function native_path_3f(path)
-    local extension, version_extension = path:match("%.(%a+)(%.?%d*)$")
-    if (version_extension and (version_extension ~= "") and not version_extension:match("%.%d+")) then
-      return false
-    else
-      local _968_0 = extension
-      if (_968_0 == "a") then
-        return path
-      elseif (_968_0 == "o") then
-        return path
-      elseif (_968_0 == "so") then
-        return path
-      elseif (_968_0 == "dylib") then
-        return path
-      else
-        local _ = _968_0
-        return false
-      end
-    end
-  end
-  local function extract_native_args(args)
-    local native = {["rename-modules"] = {}, libraries = {}, modules = {}}
-    for i = #args, 1, -1 do
-      if ("--native-module" == args[i]) then
-        local path = assert(native_path_3f(table.remove(args, (i + 1))))
-        table.insert(native.modules, 1, path)
-        table.insert(native.libraries, 1, path)
-        table.remove(args, i)
-      end
-      if ("--native-library" == args[i]) then
-        table.insert(native.libraries, 1, assert(native_path_3f(table.remove(args, (i + 1)))))
-        table.remove(args, i)
-      end
-      if ("--rename-native-module" == args[i]) then
-        local original = table.remove(args, (i + 1))
-        local new = table.remove(args, (i + 1))
-        native["rename-modules"][original] = new
-        table.remove(args, i)
-      end
-    end
-    if next(args) then
-      print(table.concat(args, " "))
-      error(("Unknown args: " .. table.concat(args, " ")))
-    end
-    return native
-  end
-  local function compile(filename, executable_name, static_lua, lua_include_dir, options, args)
-    local _975_ = extract_native_args(args)
-    local libraries = _975_["libraries"]
-    local modules = _975_["modules"]
-    local rename_modules = _975_["rename-modules"]
-    local opts = {["rename-modules"] = rename_modules}
-    copy(options, opts)
-    return compile_binary(write_c(filename, modules, opts), executable_name, static_lua, lua_include_dir, libraries)
-  end
-  local help = "\nUsage: %s --compile-binary FILE OUT STATIC_LUA_LIB LUA_INCLUDE_DIR\n\nCompile a binary from your Fennel program.\n\nRequires a C compiler, a copy of liblua, and Lua's dev headers. Implies\nthe --require-as-include option.\n\n  FILE: the source being compiled; either Fennel or Lua.\n  OUT: the name of the executable to generate\n  STATIC_LUA_LIB: the path to the Lua library to use in the executable\n  LUA_INCLUDE_DIR: the path to the directory of Lua C header files\n\nFor example, on a Debian system, to compile a file called program.fnl using\nLua 5.4, you would use this:\n\n    $ %s --compile-binary program.fnl program \\\n        /usr/lib/x86_64-linux-gnu/liblua5.4.a /usr/include/lua5.4\n\nThe program will be compiled to Lua, (unless it's already Lua) then compiled to\nC, then compiled to machine code. You can set the CC environment variable to\nchange the compiler used (default: cc) or set CC_OPTS to pass in compiler\noptions. For example set CC_OPTS=-static to generate a binary with static\nlinking.\n\nThis method is currently limited to programs do not transitively require Lua\nmodules. Requiring a Lua module directly will work, but requiring a Lua module\nwhich requires another will fail.\n\nTo include C libraries that contain Lua modules, add --native-module path/to.so,\nand to include C libraries without modules, use --native-library path/to.so.\nThese options are unstable, barely tested, and even more likely to break.\n\nIf you need to change the require name that a given native module is referenced\nas, you can use the --rename-native-module ORIGINAL NEW. ORIGINAL should be the\nsuffix of the luaopen_* symbol in the native module. NEW should be the string\nyou wish to pass to require to require the given native module. This can be used\nto handle cases where the name of an object file does not match the name of the\nluaopen_* symbol(s) within it. For example, the Lua readline bindings include a\nreadline.lua file which is usually required as \"readline\", and a C-readline.so\nfile which is required in the Lua half of the bindings like so:\n\n    require 'C-readline'\n\nHowever, the symbol within the C-readline.so file is named luaopen_readline, so\nby default --compile-binary will make it so you can require it as \"readline\",\nwhich collides with the name of the readline.lua file and doesn't match the\nrequire call within readline.lua. In order to include the module within your\ncompiled binary and have it get picked up by readline.lua correctly, you can\nspecify the name used to refer to it in a require call by compiling it like\nso (this is assuming that program.fnl requires the Lua bindings):\n\n    $ %s --compile-binary program.fnl program \\\n        /usr/lib/x86_64-linux-gnu/liblua5.4.a /usr/include/lua5.4 \\\n        --native-module C-readline.so \\\n        --rename-native-module readline C-readline\n"
-  return {compile = compile, help = help}
-end
-local fennel = nil
 package.preload["fennel.repl"] = package.preload["fennel.repl"] or function(...)
   local _760_ = require("fennel.utils")
   local utils = _760_
@@ -5080,6 +4866,7 @@ package.preload["fennel.parser"] = package.preload["fennel.parser"] or function(
   end
   return {["string-stream"] = string_stream, ["sym-char?"] = sym_char_3f, granulate = granulate, parser = parser}
 end
+local utils = nil
 package.preload["fennel.view"] = package.preload["fennel.view"] or function(...)
   local type_order = {["function"] = 5, boolean = 2, number = 1, string = 3, table = 4, thread = 7, userdata = 6}
   local default_opts = {["detect-cycles?"] = true, ["empty-as-sequence?"] = false, ["escape-newlines?"] = false, ["line-length"] = 80, ["max-sparse-gap"] = 1, ["metamethod?"] = true, ["one-line?"] = false, ["prefer-colon?"] = false, ["utf8?"] = true, depth = 128}
@@ -6333,504 +6120,546 @@ package.preload["fennel.utils"] = package.preload["fennel.utils"] or function(..
   end
   return {["ast-source"] = ast_source, ["call-of?"] = call_of_3f, ["comment?"] = comment_3f, ["debug-on?"] = debug_on_3f, ["every?"] = every_3f, ["expr?"] = expr_3f, ["fennel-module"] = nil, ["get-in"] = get_in, ["hook-opts"] = hook_opts, ["idempotent-expr?"] = idempotent_expr_3f, ["kv-table?"] = kv_table_3f, ["list?"] = list_3f, ["lua-keyword?"] = lua_keyword_3f, ["macro-path"] = table.concat({"./?.fnlm", "./?/init.fnlm", "./?.fnl", "./?/init-macros.fnl", "./?/init.fnl", getenv("FENNEL_MACRO_PATH")}, ";"), ["member?"] = member_3f, ["multi-sym?"] = multi_sym_3f, ["propagate-options"] = propagate_options, ["quoted?"] = quoted_3f, ["runtime-version"] = runtime_version, ["sequence?"] = sequence_3f, ["string?"] = string_3f, ["sym?"] = sym_3f, ["table?"] = table_3f, ["valid-lua-identifier?"] = valid_lua_identifier_3f, ["varg?"] = varg_3f, ["walk-tree"] = walk_tree, allpairs = allpairs, comment = comment_2a, copy = copy, expr = expr, hook = hook, len = len, list = list, maxn = maxn, pack = pack, path = table.concat({"./?.fnl", "./?/init.fnl", getenv("FENNEL_PATH")}, ";"), root = root, sequence = sequence, stablepairs = stablepairs, sym = sym, unpack = unpack, varg = varg, version = version, warn = warn}
 end
-package.preload["fennel"] = package.preload["fennel"] or function(...)
-  local utils = require("fennel.utils")
-  local parser = require("fennel.parser")
-  local compiler = require("fennel.compiler")
-  local specials = require("fennel.specials")
-  local repl = require("fennel.repl")
-  local view = require("fennel.view")
-  local function eval_env(env, opts)
-    if (env == "_COMPILER") then
-      local env0 = specials["make-compiler-env"](nil, compiler.scopes.compiler, {}, opts)
-      do
-        local tbl_14_ = env0
-        for k, v in pairs((opts["extra-env"] or {})) do
-          local k_15_, v_16_ = k, v
-          if ((k_15_ ~= nil) and (v_16_ ~= nil)) then
-            tbl_14_[k_15_] = v_16_
-          end
+utils = require("fennel.utils")
+local parser = require("fennel.parser")
+local compiler = require("fennel.compiler")
+local specials = require("fennel.specials")
+local repl = require("fennel.repl")
+local view = require("fennel.view")
+local function eval_env(env, opts)
+  if (env == "_COMPILER") then
+    local env0 = specials["make-compiler-env"](nil, compiler.scopes.compiler, {}, opts)
+    do
+      local tbl_14_ = env0
+      for k, v in pairs((opts["extra-env"] or {})) do
+        local k_15_, v_16_ = k, v
+        if ((k_15_ ~= nil) and (v_16_ ~= nil)) then
+          tbl_14_[k_15_] = v_16_
         end
       end
-      if (opts.allowedGlobals == nil) then
-        opts.allowedGlobals = specials["current-global-names"](env0)
-      end
-      return specials["wrap-env"](env0)
-    else
-      return (env and specials["wrap-env"](env))
     end
-  end
-  local function eval_opts(options, str)
-    local opts = utils.copy(options)
     if (opts.allowedGlobals == nil) then
-      opts.allowedGlobals = specials["current-global-names"](opts.env)
+      opts.allowedGlobals = specials["current-global-names"](env0)
     end
-    if (not opts.filename and not opts.source) then
-      opts.source = str
-    end
-    if (opts.env == "_COMPILER") then
-      opts.scope = compiler["make-scope"](compiler.scopes.compiler)
-    end
-    return opts
+    return specials["wrap-env"](env0)
+  else
+    return (env and specials["wrap-env"](env))
   end
-  local function eval(str, _3foptions, ...)
-    local opts = eval_opts(_3foptions, str)
-    local env = eval_env(opts.env, opts)
-    local lua_source = compiler["compile-string"](str, opts)
-    local loader = nil
-    local function _910_(...)
-      if opts.filename then
-        return ("@" .. opts.filename)
-      else
-        return str
+end
+local function eval_opts(options, str)
+  local opts = utils.copy(options)
+  if (opts.allowedGlobals == nil) then
+    opts.allowedGlobals = specials["current-global-names"](opts.env)
+  end
+  if (not opts.filename and not opts.source) then
+    opts.source = str
+  end
+  if (opts.env == "_COMPILER") then
+    opts.scope = compiler["make-scope"](compiler.scopes.compiler)
+  end
+  return opts
+end
+local function eval(str, _3foptions, ...)
+  local opts = eval_opts(_3foptions, str)
+  local env = eval_env(opts.env, opts)
+  local lua_source = compiler["compile-string"](str, opts)
+  local loader = nil
+  local function _910_(...)
+    if opts.filename then
+      return ("@" .. opts.filename)
+    else
+      return str
+    end
+  end
+  loader = specials["load-code"](lua_source, env, _910_(...))
+  opts.filename = nil
+  return loader(...)
+end
+local function dofile_2a(filename, _3foptions, ...)
+  local opts = utils.copy(_3foptions)
+  local f = assert(io.open(filename, "rb"))
+  local source = assert(f:read("*all"), ("Could not read " .. filename))
+  f:close()
+  opts.filename = filename
+  return eval(source, opts, ...)
+end
+local function syntax()
+  local body_3f = {"when", "with-open", "collect", "icollect", "fcollect", "lambda", "\206\187", "macro", "match", "match-try", "case", "case-try", "accumulate", "faccumulate", "doto"}
+  local binding_3f = {"collect", "icollect", "fcollect", "each", "for", "let", "with-open", "accumulate", "faccumulate"}
+  local define_3f = {"fn", "lambda", "\206\187", "var", "local", "macro", "macros", "global"}
+  local deprecated = {"~=", "#", "global", "require-macros", "pick-args"}
+  local out = {}
+  for k, v in pairs(compiler.scopes.global.specials) do
+    local metadata = (compiler.metadata[v] or {})
+    out[k] = {["binding-form?"] = utils["member?"](k, binding_3f), ["body-form?"] = metadata["fnl/body-form?"], ["define?"] = utils["member?"](k, define_3f), ["deprecated?"] = utils["member?"](k, deprecated), ["special?"] = true}
+  end
+  for k in pairs(compiler.scopes.global.macros) do
+    out[k] = {["binding-form?"] = utils["member?"](k, binding_3f), ["body-form?"] = utils["member?"](k, body_3f), ["define?"] = utils["member?"](k, define_3f), ["macro?"] = true}
+  end
+  for k, v in pairs(_G) do
+    local _911_0 = type(v)
+    if (_911_0 == "function") then
+      out[k] = {["function?"] = true, ["global?"] = true}
+    elseif (_911_0 == "table") then
+      if not k:find("^_") then
+        for k2, v2 in pairs(v) do
+          if ("function" == type(v2)) then
+            out[(k .. "." .. k2)] = {["function?"] = true, ["global?"] = true}
+          end
+        end
+        out[k] = {["global?"] = true}
       end
     end
-    loader = specials["load-code"](lua_source, env, _910_(...))
-    opts.filename = nil
-    return loader(...)
   end
-  local function dofile_2a(filename, _3foptions, ...)
-    local opts = utils.copy(_3foptions)
-    local f = assert(io.open(filename, "rb"))
-    local source = assert(f:read("*all"), ("Could not read " .. filename))
-    f:close()
-    opts.filename = filename
-    return eval(source, opts, ...)
+  return out
+end
+local mod = {["ast-source"] = utils["ast-source"], ["comment?"] = utils["comment?"], ["compile-stream"] = compiler["compile-stream"], ["compile-string"] = compiler["compile-string"], ["list?"] = utils["list?"], ["load-code"] = specials["load-code"], ["macro-loaded"] = specials["macro-loaded"], ["macro-path"] = utils["macro-path"], ["macro-searchers"] = specials["macro-searchers"], ["make-searcher"] = specials["make-searcher"], ["multi-sym?"] = utils["multi-sym?"], ["runtime-version"] = utils["runtime-version"], ["search-module"] = specials["search-module"], ["sequence?"] = utils["sequence?"], ["string-stream"] = parser["string-stream"], ["sym-char?"] = parser["sym-char?"], ["sym?"] = utils["sym?"], ["table?"] = utils["table?"], ["varg?"] = utils["varg?"], comment = utils.comment, compile = compiler.compile, compile1 = compiler.compile1, compileStream = compiler["compile-stream"], compileString = compiler["compile-string"], doc = specials.doc, dofile = dofile_2a, eval = eval, gensym = compiler.gensym, getinfo = compiler.getinfo, granulate = parser.granulate, list = utils.list, loadCode = specials["load-code"], macroLoaded = specials["macro-loaded"], macroPath = utils["macro-path"], macroSearchers = specials["macro-searchers"], makeSearcher = specials["make-searcher"], make_searcher = specials["make-searcher"], mangle = compiler["global-mangling"], metadata = compiler.metadata, parser = parser.parser, path = utils.path, repl = repl, runtimeVersion = utils["runtime-version"], scope = compiler["make-scope"], searchModule = specials["search-module"], searcher = specials["make-searcher"](), sequence = utils.sequence, stringStream = parser["string-stream"], sym = utils.sym, syntax = syntax, traceback = compiler.traceback, unmangle = compiler["global-unmangling"], varg = utils.varg, version = utils.version, view = view}
+mod.install = function(_3fopts)
+  table.insert((package.searchers or package.loaders), specials["make-searcher"](_3fopts))
+  return mod
+end
+utils["fennel-module"] = mod
+local function load_macros(src, env)
+  local chunk = assert(specials["load-code"](src, env))
+  for k, v in pairs(chunk(utils, specials["get-function-metadata"])) do
+    compiler.scopes.global.macros[k] = v
   end
-  local function syntax()
-    local body_3f = {"when", "with-open", "collect", "icollect", "fcollect", "lambda", "\206\187", "macro", "match", "match-try", "case", "case-try", "accumulate", "faccumulate", "doto"}
-    local binding_3f = {"collect", "icollect", "fcollect", "each", "for", "let", "with-open", "accumulate", "faccumulate"}
-    local define_3f = {"fn", "lambda", "\206\187", "var", "local", "macro", "macros", "global"}
-    local deprecated = {"~=", "#", "global", "require-macros", "pick-args"}
+  return nil
+end
+do
+  local env = specials["make-compiler-env"](nil, compiler.scopes.compiler, {})
+  load_macros([===[local utils, get_function_metadata = ...
+  local function copy(t)
     local out = {}
-    for k, v in pairs(compiler.scopes.global.specials) do
-      local metadata = (compiler.metadata[v] or {})
-      out[k] = {["binding-form?"] = utils["member?"](k, binding_3f), ["body-form?"] = metadata["fnl/body-form?"], ["define?"] = utils["member?"](k, define_3f), ["deprecated?"] = utils["member?"](k, deprecated), ["special?"] = true}
+    for _, v in ipairs(t) do
+      table.insert(out, v)
     end
-    for k in pairs(compiler.scopes.global.macros) do
-      out[k] = {["binding-form?"] = utils["member?"](k, binding_3f), ["body-form?"] = utils["member?"](k, body_3f), ["define?"] = utils["member?"](k, define_3f), ["macro?"] = true}
+    return setmetatable(out, getmetatable(t))
+  end
+  utils['fennel-module'].metadata:setall(copy, "fnl/arglist", {"t"})
+  local function __3e_2a(val, ...)
+    local x = val
+    for _, e in ipairs({...}) do
+      local elt = nil
+      if _G["list?"](e) then
+        elt = copy(e)
+      else
+        elt = list(e)
+      end
+      table.insert(elt, 2, x)
+      x = elt
     end
-    for k, v in pairs(_G) do
-      local _911_0 = type(v)
-      if (_911_0 == "function") then
-        out[k] = {["function?"] = true, ["global?"] = true}
-      elseif (_911_0 == "table") then
-        if not k:find("^_") then
-          for k2, v2 in pairs(v) do
-            if ("function" == type(v2)) then
-              out[(k .. "." .. k2)] = {["function?"] = true, ["global?"] = true}
-            end
-          end
-          out[k] = {["global?"] = true}
+    return x
+  end
+  utils['fennel-module'].metadata:setall(__3e_2a, "fnl/arglist", {"val", "..."}, "fnl/docstring", "Thread-first macro.\nTake the first value and splice it into the second form as its first argument.\nThe value of the second form is spliced into the first arg of the third, etc.")
+  local function __3e_3e_2a(val, ...)
+    local x = val
+    for _, e in ipairs({...}) do
+      local elt = nil
+      if _G["list?"](e) then
+        elt = copy(e)
+      else
+        elt = list(e)
+      end
+      table.insert(elt, x)
+      x = elt
+    end
+    return x
+  end
+  utils['fennel-module'].metadata:setall(__3e_3e_2a, "fnl/arglist", {"val", "..."}, "fnl/docstring", "Thread-last macro.\nSame as ->, except splices the value into the last position of each form\nrather than the first.")
+  local function __3f_3e_2a(val, _3fe, ...)
+    if (nil == _3fe) then
+      return val
+    elseif not utils["idempotent-expr?"](val) then
+      return setmetatable({filename="src/fennel/macros.fnl", line=43, bytestart=1272, sym('let', nil, {quoted=true, filename="src/fennel/macros.fnl", line=43}), setmetatable({sym('tmp_3_', nil, {filename="src/fennel/macros.fnl", line=43}), val}, {filename="src/fennel/macros.fnl", line=43}), setmetatable({filename="src/fennel/macros.fnl", line=44, bytestart=1297, sym('-?>', nil, {quoted=true, filename="src/fennel/macros.fnl", line=44}), sym('tmp_3_', nil, {filename="src/fennel/macros.fnl", line=44}), _3fe, ...}, getmetatable(list()))}, getmetatable(list()))
+    else
+      local call = nil
+      if _G["list?"](_3fe) then
+        call = copy(_3fe)
+      else
+        call = list(_3fe)
+      end
+      table.insert(call, 2, val)
+      return setmetatable({filename="src/fennel/macros.fnl", line=47, bytestart=1415, sym('if', nil, {quoted=true, filename="src/fennel/macros.fnl", line=47}), setmetatable({filename="src/fennel/macros.fnl", line=47, bytestart=1419, sym('not=', nil, {quoted=true, filename="src/fennel/macros.fnl", line=47}), sym('nil', nil, {quoted=true, filename="src/fennel/macros.fnl", line=47}), val}, getmetatable(list())), __3f_3e_2a(call, ...)}, getmetatable(list()))
+    end
+  end
+  utils['fennel-module'].metadata:setall(__3f_3e_2a, "fnl/arglist", {"val", "?e", "..."}, "fnl/docstring", "Nil-safe thread-first macro.\nSame as -> except will short-circuit with nil when it encounters a nil value.")
+  local function __3f_3e_3e_2a(val, _3fe, ...)
+    if (nil == _3fe) then
+      return val
+    elseif not utils["idempotent-expr?"](val) then
+      return setmetatable({filename="src/fennel/macros.fnl", line=57, bytestart=1725, sym('let', nil, {quoted=true, filename="src/fennel/macros.fnl", line=57}), setmetatable({sym('tmp_6_', nil, {filename="src/fennel/macros.fnl", line=57}), val}, {filename="src/fennel/macros.fnl", line=57}), setmetatable({filename="src/fennel/macros.fnl", line=58, bytestart=1750, sym('-?>>', nil, {quoted=true, filename="src/fennel/macros.fnl", line=58}), sym('tmp_6_', nil, {filename="src/fennel/macros.fnl", line=58}), _3fe, ...}, getmetatable(list()))}, getmetatable(list()))
+    else
+      local call = nil
+      if _G["list?"](_3fe) then
+        call = copy(_3fe)
+      else
+        call = list(_3fe)
+      end
+      table.insert(call, val)
+      return setmetatable({filename="src/fennel/macros.fnl", line=61, bytestart=1867, sym('if', nil, {quoted=true, filename="src/fennel/macros.fnl", line=61}), setmetatable({filename="src/fennel/macros.fnl", line=61, bytestart=1871, sym('not=', nil, {quoted=true, filename="src/fennel/macros.fnl", line=61}), val, sym('nil', nil, {quoted=true, filename="src/fennel/macros.fnl", line=61})}, getmetatable(list())), __3f_3e_3e_2a(call, ...)}, getmetatable(list()))
+    end
+  end
+  utils['fennel-module'].metadata:setall(__3f_3e_3e_2a, "fnl/arglist", {"val", "?e", "..."}, "fnl/docstring", "Nil-safe thread-last macro.\nSame as ->> except will short-circuit with nil when it encounters a nil value.")
+  local function _3fdot(tbl, ...)
+    local head = gensym("t")
+    local lookups = setmetatable({filename="src/fennel/macros.fnl", line=69, bytestart=2122, sym('do', nil, {quoted=true, filename="src/fennel/macros.fnl", line=69}), setmetatable({filename="src/fennel/macros.fnl", line=70, bytestart=2145, sym('var', nil, {quoted=true, filename="src/fennel/macros.fnl", line=70}), head, tbl}, getmetatable(list())), head}, getmetatable(list()))
+    for i, k in ipairs({...}) do
+      table.insert(lookups, (i + 2), setmetatable({filename="src/fennel/macros.fnl", line=76, bytestart=2433, sym('if', nil, {quoted=true, filename="src/fennel/macros.fnl", line=76}), setmetatable({filename="src/fennel/macros.fnl", line=76, bytestart=2437, sym('not=', nil, {quoted=true, filename="src/fennel/macros.fnl", line=76}), sym('nil', nil, {quoted=true, filename="src/fennel/macros.fnl", line=76}), head}, getmetatable(list())), setmetatable({filename="src/fennel/macros.fnl", line=76, bytestart=2454, sym('set', nil, {quoted=true, filename="src/fennel/macros.fnl", line=76}), head, setmetatable({filename="src/fennel/macros.fnl", line=76, bytestart=2465, sym('.', nil, {quoted=true, filename="src/fennel/macros.fnl", line=76}), head, k}, getmetatable(list()))}, getmetatable(list()))}, getmetatable(list())))
+    end
+    return lookups
+  end
+  utils['fennel-module'].metadata:setall(_3fdot, "fnl/arglist", {"tbl", "..."}, "fnl/docstring", "Nil-safe table look up.\nSame as . (dot), except will short-circuit with nil when it encounters\na nil value in any of subsequent keys.")
+  local function doto_2a(val, ...)
+    assert((val ~= nil), "missing subject")
+    if not utils["idempotent-expr?"](val) then
+      return setmetatable({filename="src/fennel/macros.fnl", line=83, bytestart=2683, sym('let', nil, {quoted=true, filename="src/fennel/macros.fnl", line=83}), setmetatable({sym('tmp_9_', nil, {filename="src/fennel/macros.fnl", line=83}), val}, {filename="src/fennel/macros.fnl", line=83}), setmetatable({filename="src/fennel/macros.fnl", line=84, bytestart=2707, sym('doto', nil, {quoted=true, filename="src/fennel/macros.fnl", line=84}), sym('tmp_9_', nil, {filename="src/fennel/macros.fnl", line=84}), ...}, getmetatable(list()))}, getmetatable(list()))
+    else
+      local form = setmetatable({filename="src/fennel/macros.fnl", line=85, bytestart=2741, sym('do', nil, {quoted=true, filename="src/fennel/macros.fnl", line=85})}, getmetatable(list()))
+      for _, elt in ipairs({...}) do
+        local elt0 = nil
+        if _G["list?"](elt) then
+          elt0 = copy(elt)
+        else
+          elt0 = list(elt)
+        end
+        table.insert(elt0, 2, val)
+        table.insert(form, elt0)
+      end
+      table.insert(form, val)
+      return form
+    end
+  end
+  utils['fennel-module'].metadata:setall(doto_2a, "fnl/arglist", {"val", "..."}, "fnl/docstring", "Evaluate val and splice it into the first argument of subsequent forms.")
+  local function when_2a(condition, body1, ...)
+    assert(body1, "expected body")
+    return setmetatable({filename="src/fennel/macros.fnl", line=96, bytestart=3090, sym('if', nil, {quoted=true, filename="src/fennel/macros.fnl", line=96}), condition, setmetatable({filename="src/fennel/macros.fnl", line=97, bytestart=3112, sym('do', nil, {quoted=true, filename="src/fennel/macros.fnl", line=97}), body1, ...}, getmetatable(list()))}, getmetatable(list()))
+  end
+  utils['fennel-module'].metadata:setall(when_2a, "fnl/arglist", {"condition", "body1", "..."}, "fnl/docstring", "Evaluate body for side-effects only when condition is truthy.")
+  local function with_open_2a(closable_bindings, ...)
+    local vararg_3f = _G["get-scope"]().vararg
+    local bodyfn = nil
+    if vararg_3f then
+      bodyfn = setmetatable({filename="src/fennel/macros.fnl", line=107, bytestart=3481, sym('fn', nil, {quoted=true, filename="src/fennel/macros.fnl", line=107}), setmetatable({_VARARG}, {filename="src/fennel/macros.fnl", line=107}), ...}, getmetatable(list()))
+    else
+      bodyfn = setmetatable({filename="src/fennel/macros.fnl", line=108, bytestart=3517, sym('fn', nil, {quoted=true, filename="src/fennel/macros.fnl", line=108}), setmetatable({}, {filename="src/fennel/macros.fnl", line=108}), ...}, getmetatable(list()))
+    end
+    local closer = setmetatable({filename="src/fennel/macros.fnl", line=109, bytestart=3547, sym('fn', nil, {quoted=true, filename="src/fennel/macros.fnl", line=109}), sym('close-handlers_13_', nil, {filename="src/fennel/macros.fnl", line=109}), setmetatable({sym('ok_14_', nil, {filename="src/fennel/macros.fnl", line=109}), _VARARG}, {filename="src/fennel/macros.fnl", line=109}), setmetatable({filename="src/fennel/macros.fnl", line=110, bytestart=3595, sym('if', nil, {quoted=true, filename="src/fennel/macros.fnl", line=110}), sym('ok_14_', nil, {filename="src/fennel/macros.fnl", line=110}), _VARARG, setmetatable({filename="src/fennel/macros.fnl", line=110, bytestart=3607, sym('error', nil, {quoted=true, filename="src/fennel/macros.fnl", line=110}), _VARARG, 0}, getmetatable(list()))}, getmetatable(list()))}, getmetatable(list()))
+    local traceback = setmetatable({filename="src/fennel/macros.fnl", line=111, bytestart=3642, sym('.', nil, {quoted=true, filename="src/fennel/macros.fnl", line=111}), setmetatable({filename="src/fennel/macros.fnl", line=111, bytestart=3645, sym('or', nil, {quoted=true, filename="src/fennel/macros.fnl", line=111}), setmetatable({filename="src/fennel/macros.fnl", line=111, bytestart=3649, sym('?.', nil, {quoted=true, filename="src/fennel/macros.fnl", line=111}), sym('_G', nil, {quoted=true, filename="src/fennel/macros.fnl", line=111}), "package", "loaded", _G["fennel-module-name"]()}, getmetatable(list())), sym('_G.debug', nil, {quoted=true, filename="src/fennel/macros.fnl", line=112}), setmetatable({["traceback"]=setmetatable({filename=nil, line=nil, bytestart=nil, sym('hashfn', nil, {quoted=true, filename=nil, line=nil}), ""}, getmetatable(list()))}, {filename="src/fennel/macros.fnl", line=112})}, getmetatable(list())), "traceback"}, getmetatable(list()))
+    for i = 1, #closable_bindings, 2 do
+      assert(_G["sym?"](closable_bindings[i]), "with-open only allows symbols in bindings")
+      table.insert(closer, 4, setmetatable({filename="src/fennel/macros.fnl", line=116, bytestart=3940, sym(':', nil, {quoted=true, filename="src/fennel/macros.fnl", line=116}), closable_bindings[i], "close"}, getmetatable(list())))
+    end
+    local function _18_(...)
+      if vararg_3f then
+        return setmetatable({filename="src/fennel/macros.fnl", line=122, bytestart=4147, sym('let', nil, {quoted=true, filename="src/fennel/macros.fnl", line=122}), setmetatable({sym('args_15_', nil, {filename="src/fennel/macros.fnl", line=122}), setmetatable({_VARARG}, {filename="src/fennel/macros.fnl", line=122}), sym('n_16_', nil, {filename="src/fennel/macros.fnl", line=123}), setmetatable({filename="src/fennel/macros.fnl", line=123, bytestart=4188, sym('select', nil, {quoted=true, filename="src/fennel/macros.fnl", line=123}), "#", _VARARG}, getmetatable(list())), sym('unpack_17_', nil, {filename="src/fennel/macros.fnl", line=124}), setmetatable({filename="src/fennel/macros.fnl", line=124, bytestart=4232, sym('or', nil, {quoted=true, filename="src/fennel/macros.fnl", line=124}), sym('_G.unpack', nil, {quoted=true, filename="src/fennel/macros.fnl", line=124}), sym('_G.table.unpack', nil, {quoted=true, filename="src/fennel/macros.fnl", line=124})}, getmetatable(list()))}, {filename="src/fennel/macros.fnl", line=122}), setmetatable({filename="src/fennel/macros.fnl", line=125, bytestart=4280, sym('_G.xpcall', nil, {quoted=true, filename="src/fennel/macros.fnl", line=125}), setmetatable({filename=nil, line=nil, bytestart=nil, sym('hashfn', nil, {quoted=true, filename=nil, line=nil}), setmetatable({filename="src/fennel/macros.fnl", line=125, bytestart=4292, bodyfn, setmetatable({filename="src/fennel/macros.fnl", line=125, bytestart=4301, sym('unpack_17_', nil, {filename="src/fennel/macros.fnl", line=125}), sym('args_15_', nil, {filename="src/fennel/macros.fnl", line=125}), 1, sym('n_16_', nil, {filename="src/fennel/macros.fnl", line=125})}, getmetatable(list()))}, getmetatable(list()))}, getmetatable(list())), traceback}, getmetatable(list()))}, getmetatable(list()))
+      else
+        return setmetatable({filename="src/fennel/macros.fnl", line=126, bytestart=4350, sym('_G.xpcall', nil, {quoted=true, filename="src/fennel/macros.fnl", line=126}), bodyfn, traceback}, getmetatable(list()))
+      end
+    end
+    return setmetatable({filename="src/fennel/macros.fnl", line=117, bytestart=3983, sym('let', nil, {quoted=true, filename="src/fennel/macros.fnl", line=117}), closable_bindings, closer, setmetatable({filename="src/fennel/macros.fnl", line=119, bytestart=4029, sym('close-handlers_13_', nil, {filename="src/fennel/macros.fnl", line=119}), _18_(...)}, getmetatable(list()))}, getmetatable(list()))
+  end
+  utils['fennel-module'].metadata:setall(with_open_2a, "fnl/arglist", {"closable-bindings", "..."}, "fnl/docstring", "Like `let`, but invokes (v:close) on each binding after evaluating the body.\nThe body is evaluated inside `xpcall` so that bound values will be closed upon\nencountering an error before propagating it.")
+  local function extract_into(iter_tbl, iter_out)
+    local into, found_3f = {}
+    for i = #iter_tbl, 2, -1 do
+      local item = iter_tbl[i]
+      if (_G["sym?"](item, "&into") or ("into" == item)) then
+        assert(not found_3f, "expected only one &into clause")
+        found_3f = true
+        into = iter_tbl[(i + 1)]
+        table.remove(iter_out, i)
+        table.remove(iter_out, i)
+      end
+    end
+    assert((not found_3f or _G["sym?"](into) or _G["table?"](into) or _G["list?"](into)), "expected table, function call, or symbol in &into clause")
+    return (found_3f and into), iter_out
+  end
+  utils['fennel-module'].metadata:setall(extract_into, "fnl/arglist", {"iter-tbl", "iter-out"})
+  local function collect_2a(iter_tbl, key_expr, value_expr, ...)
+    do local _ = {["fnl/arglist"] = {{key, value, _G["*iterator-values"]}, _G["values-tuple"]}} end
+    assert((_G["sequence?"](iter_tbl) and (2 <= #iter_tbl)), "expected iterator binding table")
+    assert((nil ~= key_expr), "expected key and value expression")
+    assert((nil == ...), "expected 1 or 2 body expressions; wrap multiple expressions with do")
+    assert((value_expr or _G["list?"](key_expr)), "need key and value")
+    local kv_expr = nil
+    if (nil == value_expr) then
+      kv_expr = key_expr
+    else
+      kv_expr = setmetatable({filename="src/fennel/macros.fnl", line=174, bytestart=6326, sym('values', nil, {quoted=true, filename="src/fennel/macros.fnl", line=174}), key_expr, value_expr}, getmetatable(list()))
+    end
+    local into, intoless_iter = extract_into(iter_tbl, copy(iter_tbl))
+    return setmetatable({filename="src/fennel/macros.fnl", line=176, bytestart=6433, sym('let', nil, {quoted=true, filename="src/fennel/macros.fnl", line=176}), setmetatable({sym('tbl_21_', nil, {filename="src/fennel/macros.fnl", line=176}), (into or {})}, {filename="src/fennel/macros.fnl", line=176}), setmetatable({filename="src/fennel/macros.fnl", line=177, bytestart=6466, sym('each', nil, {quoted=true, filename="src/fennel/macros.fnl", line=177}), intoless_iter, setmetatable({filename="src/fennel/macros.fnl", line=178, bytestart=6496, sym('let', nil, {quoted=true, filename="src/fennel/macros.fnl", line=178}), setmetatable({setmetatable({filename="src/fennel/macros.fnl", line=178, bytestart=6502, sym('k_22_', nil, {filename="src/fennel/macros.fnl", line=178}), sym('v_23_', nil, {filename="src/fennel/macros.fnl", line=178})}, getmetatable(list())), kv_expr}, {filename="src/fennel/macros.fnl", line=178}), setmetatable({filename="src/fennel/macros.fnl", line=179, bytestart=6531, sym('if', nil, {quoted=true, filename="src/fennel/macros.fnl", line=179}), setmetatable({filename="src/fennel/macros.fnl", line=179, bytestart=6535, sym('and', nil, {quoted=true, filename="src/fennel/macros.fnl", line=179}), setmetatable({filename="src/fennel/macros.fnl", line=179, bytestart=6540, sym('not=', nil, {quoted=true, filename="src/fennel/macros.fnl", line=179}), sym('k_22_', nil, {filename="src/fennel/macros.fnl", line=179}), sym('nil', nil, {quoted=true, filename="src/fennel/macros.fnl", line=179})}, getmetatable(list())), setmetatable({filename="src/fennel/macros.fnl", line=179, bytestart=6554, sym('not=', nil, {quoted=true, filename="src/fennel/macros.fnl", line=179}), sym('v_23_', nil, {filename="src/fennel/macros.fnl", line=179}), sym('nil', nil, {quoted=true, filename="src/fennel/macros.fnl", line=179})}, getmetatable(list()))}, getmetatable(list())), setmetatable({filename="src/fennel/macros.fnl", line=180, bytestart=6582, sym('tset', nil, {quoted=true, filename="src/fennel/macros.fnl", line=180}), sym('tbl_21_', nil, {filename="src/fennel/macros.fnl", line=180}), sym('k_22_', nil, {filename="src/fennel/macros.fnl", line=180}), sym('v_23_', nil, {filename="src/fennel/macros.fnl", line=180})}, getmetatable(list()))}, getmetatable(list()))}, getmetatable(list()))}, getmetatable(list())), sym('tbl_21_', nil, {filename="src/fennel/macros.fnl", line=181})}, getmetatable(list()))
+  end
+  utils['fennel-module'].metadata:setall(collect_2a, "fnl/arglist", {"iter-tbl", "key-expr", "value-expr", "..."}, "fnl/docstring", "Return a table made by running an iterator and evaluating an expression that\nreturns key-value pairs to be inserted sequentially into the table.  This can\nbe thought of as a table comprehension. The body should provide two expressions\n(used as key and value) or nil, which causes it to be omitted.\n\nFor example,\n  (collect [k v (pairs {:apple \"red\" :orange \"orange\"})]\n    (values v k))\nreturns\n  {:red \"apple\" :orange \"orange\"}\n\nSupports an &into clause after the iterator to put results in an existing table.\nSupports early termination with an &until clause.\n\nSupports two separate body forms instead of one to bind the key and value\nseparately.\n\nFor example,\n  (collect [k v (pairs {:apple \"red\" :orange \"orange\"})]\n    (.. v \" fruit\")\n    (.. k \"-color\"))\nreturns\n  {:red-color \"apple fruit\" :orange-color \"orange fruit\"}")
+  local function seq_collect(how, iter_tbl, value_expr, ...)
+    assert((nil ~= value_expr), "expected table value expression")
+    assert((nil == ...), "expected exactly one body expression. Wrap multiple expressions in do")
+    local into, intoless_iter = extract_into(iter_tbl, copy(iter_tbl))
+    if into then
+      return setmetatable({filename="src/fennel/macros.fnl", line=193, bytestart=7116, sym('let', nil, {quoted=true, filename="src/fennel/macros.fnl", line=193}), setmetatable({sym('tbl_24_', nil, {filename="src/fennel/macros.fnl", line=193}), into}, {filename="src/fennel/macros.fnl", line=193}), setmetatable({filename="src/fennel/macros.fnl", line=194, bytestart=7145, how, intoless_iter, setmetatable({filename="src/fennel/macros.fnl", line=194, bytestart=7166, sym('let', nil, {quoted=true, filename="src/fennel/macros.fnl", line=194}), setmetatable({sym('val_25_', nil, {filename="src/fennel/macros.fnl", line=194}), value_expr}, {filename="src/fennel/macros.fnl", line=194}), setmetatable({filename="src/fennel/macros.fnl", line=195, bytestart=7224, sym('table.insert', nil, {quoted=true, filename="src/fennel/macros.fnl", line=195}), sym('tbl_24_', nil, {filename="src/fennel/macros.fnl", line=195}), sym('val_25_', nil, {filename="src/fennel/macros.fnl", line=195})}, getmetatable(list()))}, getmetatable(list()))}, getmetatable(list())), sym('tbl_24_', nil, {filename="src/fennel/macros.fnl", line=196})}, getmetatable(list()))
+    else
+      return setmetatable({filename="src/fennel/macros.fnl", line=200, bytestart=7500, sym('let', nil, {quoted=true, filename="src/fennel/macros.fnl", line=200}), setmetatable({sym('tbl_26_', nil, {filename="src/fennel/macros.fnl", line=200}), setmetatable({}, {filename="src/fennel/macros.fnl", line=200})}, {filename="src/fennel/macros.fnl", line=200}), setmetatable({filename="src/fennel/macros.fnl", line=201, bytestart=7526, sym('var', nil, {quoted=true, filename="src/fennel/macros.fnl", line=201}), sym('i_27_', nil, {filename="src/fennel/macros.fnl", line=201}), 0}, getmetatable(list())), setmetatable({filename="src/fennel/macros.fnl", line=202, bytestart=7548, how, iter_tbl, setmetatable({filename="src/fennel/macros.fnl", line=203, bytestart=7581, sym('let', nil, {quoted=true, filename="src/fennel/macros.fnl", line=203}), setmetatable({sym('val_28_', nil, {filename="src/fennel/macros.fnl", line=203}), value_expr}, {filename="src/fennel/macros.fnl", line=203}), setmetatable({filename="src/fennel/macros.fnl", line=204, bytestart=7624, sym('when', nil, {quoted=true, filename="src/fennel/macros.fnl", line=204}), setmetatable({filename="src/fennel/macros.fnl", line=204, bytestart=7630, sym('not=', nil, {quoted=true, filename="src/fennel/macros.fnl", line=204}), sym('nil', nil, {quoted=true, filename="src/fennel/macros.fnl", line=204}), sym('val_28_', nil, {filename="src/fennel/macros.fnl", line=204})}, getmetatable(list())), setmetatable({filename="src/fennel/macros.fnl", line=205, bytestart=7667, sym('set', nil, {quoted=true, filename="src/fennel/macros.fnl", line=205}), sym('i_27_', nil, {filename="src/fennel/macros.fnl", line=205}), setmetatable({filename="src/fennel/macros.fnl", line=205, bytestart=7675, sym('+', nil, {quoted=true, filename="src/fennel/macros.fnl", line=205}), sym('i_27_', nil, {filename="src/fennel/macros.fnl", line=205}), 1}, getmetatable(list()))}, getmetatable(list())), setmetatable({filename="src/fennel/macros.fnl", line=206, bytestart=7706, sym('tset', nil, {quoted=true, filename="src/fennel/macros.fnl", line=206}), sym('tbl_26_', nil, {filename="src/fennel/macros.fnl", line=206}), sym('i_27_', nil, {filename="src/fennel/macros.fnl", line=206}), sym('val_28_', nil, {filename="src/fennel/macros.fnl", line=206})}, getmetatable(list()))}, getmetatable(list()))}, getmetatable(list()))}, getmetatable(list())), sym('tbl_26_', nil, {filename="src/fennel/macros.fnl", line=207})}, getmetatable(list()))
+    end
+  end
+  utils['fennel-module'].metadata:setall(seq_collect, "fnl/arglist", {"how", "iter-tbl", "value-expr", "..."}, "fnl/docstring", "Common part between icollect and fcollect for producing sequential tables.\n\nIteration code only differs in using the for or each keyword, the rest\nof the generated code is identical.")
+  local function icollect_2a(iter_tbl, value_expr, ...)
+    do local _ = {["fnl/arglist"] = {{index, value, _G["*iterator-values"]}, value_expr}} end
+    assert((_G["sequence?"](iter_tbl) and (2 <= #iter_tbl)), "expected iterator binding table")
+    return seq_collect(sym('each', nil, {quoted=true, filename="src/fennel/macros.fnl", line=227}), iter_tbl, value_expr, ...)
+  end
+  utils['fennel-module'].metadata:setall(icollect_2a, "fnl/arglist", {"iter-tbl", "value-expr", "..."}, "fnl/docstring", "Return a sequential table made by running an iterator and evaluating an\nexpression that returns values to be inserted sequentially into the table.\nThis can be thought of as a table comprehension. If the body evaluates to nil\nthat element is omitted.\n\nFor example,\n  (icollect [_ v (ipairs [1 2 3 4 5])]\n    (when (not= v 3)\n      (* v v)))\nreturns\n  [1 4 16 25]\n\nSupports an &into clause after the iterator to put results in an existing table.\nSupports early termination with an &until clause.")
+  local function fcollect_2a(iter_tbl, value_expr, ...)
+    do local _ = {["fnl/arglist"] = {{index, start, stop, _G["?step"]}, value_expr}} end
+    assert((_G["sequence?"](iter_tbl) and (2 < #iter_tbl)), "expected range binding table")
+    return seq_collect(sym('for', nil, {quoted=true, filename="src/fennel/macros.fnl", line=247}), iter_tbl, value_expr, ...)
+  end
+  utils['fennel-module'].metadata:setall(fcollect_2a, "fnl/arglist", {"iter-tbl", "value-expr", "..."}, "fnl/docstring", "Return a sequential table made by advancing a range as specified by\nfor, and evaluating an expression that returns values to be inserted\nsequentially into the table.  This can be thought of as a range\ncomprehension. If the body evaluates to nil that element is omitted.\n\nFor example,\n  (fcollect [i 1 10 2]\n    (when (not= i 3)\n      (* i i)))\nreturns\n  [1 25 49 81]\n\nSupports an &into clause after the range to put results in an existing table.\nSupports early termination with an &until clause.")
+  local function accumulate_impl(for_3f, iter_tbl, body, ...)
+    assert((_G["sequence?"](iter_tbl) and (4 <= #iter_tbl)), "expected initial value and iterator binding table")
+    assert((nil ~= body), "expected body expression")
+    assert((nil == ...), "expected exactly one body expression. Wrap multiple expressions with do")
+    local _30_ = iter_tbl
+    local accum_var = _30_[1]
+    local accum_init = _30_[2]
+    local iter = nil
+    local function _31_(...)
+      if for_3f then
+        return "for"
+      else
+        return "each"
+      end
+    end
+    iter = sym(_31_(...))
+    local function _32_(...)
+      if _G["list?"](accum_var) then
+        return list(sym("values"), unpack(accum_var))
+      else
+        return accum_var
+      end
+    end
+    return setmetatable({filename="src/fennel/macros.fnl", line=257, bytestart=9697, sym('do', nil, {quoted=true, filename="src/fennel/macros.fnl", line=257}), setmetatable({filename="src/fennel/macros.fnl", line=258, bytestart=9708, sym('var', nil, {quoted=true, filename="src/fennel/macros.fnl", line=258}), accum_var, accum_init}, getmetatable(list())), setmetatable({filename="src/fennel/macros.fnl", line=259, bytestart=9744, iter, {unpack(iter_tbl, 3)}, setmetatable({filename="src/fennel/macros.fnl", line=260, bytestart=9788, sym('set', nil, {quoted=true, filename="src/fennel/macros.fnl", line=260}), accum_var, body}, getmetatable(list()))}, getmetatable(list())), _32_(...)}, getmetatable(list()))
+  end
+  utils['fennel-module'].metadata:setall(accumulate_impl, "fnl/arglist", {"for?", "iter-tbl", "body", "..."})
+  local function accumulate_2a(iter_tbl, body, ...)
+    do local _ = {["fnl/arglist"] = {{accumulator, _G["initial-value"], key, value, _G["*iterator-values"]}, _G["value-expr"]}} end
+    return accumulate_impl(false, iter_tbl, body, ...)
+  end
+  utils['fennel-module'].metadata:setall(accumulate_2a, "fnl/arglist", {"iter-tbl", "body", "..."}, "fnl/docstring", "Accumulation macro.\n\nIt takes a binding table and an expression as its arguments.  In the binding\ntable, the first form starts out bound to the second value, which is an initial\naccumulator. The rest are an iterator binding table in the format `each` takes.\n\nIt runs through the iterator in each step of which the given expression is\nevaluated, and the accumulator is set to the value of the expression. It\neventually returns the final value of the accumulator.\n\nFor example,\n  (accumulate [total 0\n               _ n (pairs {:apple 2 :orange 3})]\n    (+ total n))\nreturns 5")
+  local function faccumulate_2a(iter_tbl, body, ...)
+    do local _ = {["fnl/arglist"] = {{accumulator, _G["initial-value"], index, start, stop, _G["?step"]}, _G["value-expr"]}} end
+    return accumulate_impl(true, iter_tbl, body, ...)
+  end
+  utils['fennel-module'].metadata:setall(faccumulate_2a, "fnl/arglist", {"iter-tbl", "body", "..."}, "fnl/docstring", "Identical to accumulate, but after the accumulator the binding table is the\nsame as `for` instead of `each`. Like collect to fcollect, will iterate over a\nnumerical range like `for` rather than an iterator.")
+  local function partial_2a(f, ...)
+    assert(f, "expected a function to partially apply")
+    local bindings = {}
+    local args = {}
+    for _, arg in ipairs({...}) do
+      if utils["idempotent-expr?"](arg) then
+        table.insert(args, arg)
+      else
+        local name = gensym("partial")
+        table.insert(bindings, name)
+        table.insert(bindings, arg)
+        table.insert(args, name)
+      end
+    end
+    local body = list(f, unpack(args))
+    table.insert(body, _VARARG)
+    if (nil == bindings[1]) then
+      return setmetatable({filename="src/fennel/macros.fnl", line=307, bytestart=11654, sym('fn', nil, {quoted=true, filename="src/fennel/macros.fnl", line=307}), setmetatable({_VARARG}, {filename="src/fennel/macros.fnl", line=307}), body}, getmetatable(list()))
+    else
+      return setmetatable({filename="src/fennel/macros.fnl", line=308, bytestart=11687, sym('let', nil, {quoted=true, filename="src/fennel/macros.fnl", line=308}), bindings, setmetatable({filename="src/fennel/macros.fnl", line=309, bytestart=11715, sym('fn', nil, {quoted=true, filename="src/fennel/macros.fnl", line=309}), setmetatable({_VARARG}, {filename="src/fennel/macros.fnl", line=309}), body}, getmetatable(list()))}, getmetatable(list()))
+    end
+  end
+  utils['fennel-module'].metadata:setall(partial_2a, "fnl/arglist", {"f", "..."}, "fnl/docstring", "Return a function with all arguments partially applied to f.")
+  local function pick_args_2a(n, f)
+    if (_G.io and _G.io.stderr) then
+      do end (_G.io.stderr):write("-- WARNING: pick-args is deprecated and will be removed in the future.\n")
+    end
+    local bindings = {}
+    for i = 1, n do
+      bindings[i] = gensym("pick")
+    end
+    return setmetatable({filename="src/fennel/macros.fnl", line=318, bytestart=12060, sym('fn', nil, {quoted=true, filename="src/fennel/macros.fnl", line=318}), bindings, setmetatable({filename="src/fennel/macros.fnl", line=318, bytestart=12074, f, unpack(bindings)}, getmetatable(list()))}, getmetatable(list()))
+  end
+  utils['fennel-module'].metadata:setall(pick_args_2a, "fnl/arglist", {"n", "f"}, "fnl/docstring", "Create a function of arity n that applies its arguments to f. Deprecated.")
+  local function lambda_2a(...)
+    local args = {...}
+    local args_len = #args
+    local has_internal_name_3f = _G["sym?"](args[1])
+    local arglist = nil
+    if has_internal_name_3f then
+      arglist = args[2]
+    else
+      arglist = args[1]
+    end
+    local metadata_position = nil
+    if has_internal_name_3f then
+      metadata_position = 3
+    else
+      metadata_position = 2
+    end
+    local _, check_position = get_function_metadata({"lambda", ...}, arglist, metadata_position)
+    local empty_body_3f = (args_len < check_position)
+    local function check_21(a)
+      if _G["table?"](a) then
+        for _0, a0 in pairs(a) do
+          check_21(a0)
+        end
+        return nil
+      else
+        local _38_
+        do
+          local as = tostring(a)
+          local as1 = as:sub(1, 1)
+          _38_ = not (("_" == as1) or ("?" == as1) or ("&" == as) or ("..." == as) or ("&as" == as))
+        end
+        if _38_ then
+          return table.insert(args, check_position, setmetatable({filename="src/fennel/macros.fnl", line=339, bytestart=13009, sym('when', nil, {quoted=true, filename="src/fennel/macros.fnl", line=339}), setmetatable({filename="src/fennel/macros.fnl", line=339, bytestart=13015, sym('=', nil, {quoted=true, filename="src/fennel/macros.fnl", line=339}), sym('nil', nil, {quoted=true, filename="src/fennel/macros.fnl", line=339}), a}, getmetatable(list())), setmetatable({filename="src/fennel/macros.fnl", line=340, bytestart=13053, sym('_G.error', nil, {quoted=true, filename="src/fennel/macros.fnl", line=340}), ("Missing argument %s on %s:%s"):format(tostring(a), (a.filename or "unknown"), (a.line or "?")), 2}, getmetatable(list()))}, getmetatable(list())))
         end
       end
     end
-    return out
+    utils['fennel-module'].metadata:setall(check_21, "fnl/arglist", {"a"})
+    assert(("table" == type(arglist)), "expected arg list")
+    for _0, a in ipairs(arglist) do
+      check_21(a)
+    end
+    if empty_body_3f then
+      table.insert(args, sym("nil"))
+    end
+    return setmetatable({filename="src/fennel/macros.fnl", line=348, bytestart=13453, sym('fn', nil, {quoted=true, filename="src/fennel/macros.fnl", line=348}), unpack(args)}, getmetatable(list()))
   end
-  local mod = {["ast-source"] = utils["ast-source"], ["comment?"] = utils["comment?"], ["compile-stream"] = compiler["compile-stream"], ["compile-string"] = compiler["compile-string"], ["list?"] = utils["list?"], ["load-code"] = specials["load-code"], ["macro-loaded"] = specials["macro-loaded"], ["macro-path"] = utils["macro-path"], ["macro-searchers"] = specials["macro-searchers"], ["make-searcher"] = specials["make-searcher"], ["multi-sym?"] = utils["multi-sym?"], ["runtime-version"] = utils["runtime-version"], ["search-module"] = specials["search-module"], ["sequence?"] = utils["sequence?"], ["string-stream"] = parser["string-stream"], ["sym-char?"] = parser["sym-char?"], ["sym?"] = utils["sym?"], ["table?"] = utils["table?"], ["varg?"] = utils["varg?"], comment = utils.comment, compile = compiler.compile, compile1 = compiler.compile1, compileStream = compiler["compile-stream"], compileString = compiler["compile-string"], doc = specials.doc, dofile = dofile_2a, eval = eval, gensym = compiler.gensym, getinfo = compiler.getinfo, granulate = parser.granulate, list = utils.list, loadCode = specials["load-code"], macroLoaded = specials["macro-loaded"], macroPath = utils["macro-path"], macroSearchers = specials["macro-searchers"], makeSearcher = specials["make-searcher"], make_searcher = specials["make-searcher"], mangle = compiler["global-mangling"], metadata = compiler.metadata, parser = parser.parser, path = utils.path, repl = repl, runtimeVersion = utils["runtime-version"], scope = compiler["make-scope"], searchModule = specials["search-module"], searcher = specials["make-searcher"](), sequence = utils.sequence, stringStream = parser["string-stream"], sym = utils.sym, syntax = syntax, traceback = compiler.traceback, unmangle = compiler["global-unmangling"], varg = utils.varg, version = utils.version, view = view}
-  mod.install = function(_3fopts)
-    table.insert((package.searchers or package.loaders), specials["make-searcher"](_3fopts))
-    return mod
+  utils['fennel-module'].metadata:setall(lambda_2a, "fnl/arglist", {"..."}, "fnl/docstring", "Function literal with nil-checked arguments.\nLike `fn`, but will throw an exception if a declared argument is passed in as\nnil, unless that argument's name begins with a question mark.")
+  local function macro_2a(name, ...)
+    assert(_G["sym?"](name), "expected symbol for macro name")
+    local args = {...}
+    return setmetatable({filename="src/fennel/macros.fnl", line=354, bytestart=13605, sym('macros', nil, {quoted=true, filename="src/fennel/macros.fnl", line=354}), setmetatable({[tostring(name)]=setmetatable({filename="src/fennel/macros.fnl", line=354, bytestart=13631, sym('fn', nil, {quoted=true, filename="src/fennel/macros.fnl", line=354}), unpack(args)}, getmetatable(list()))}, {filename="src/fennel/macros.fnl", line=354})}, getmetatable(list()))
   end
-  utils["fennel-module"] = mod
-  local function load_macros(src, env)
-    local chunk = assert(specials["load-code"](src, env))
-    for k, v in pairs(chunk(utils, specials["get-function-metadata"])) do
-      compiler.scopes.global.macros[k] = v
+  utils['fennel-module'].metadata:setall(macro_2a, "fnl/arglist", {"name", "..."}, "fnl/docstring", "Define a single macro.")
+  local function macrodebug_2a(form, return_3f)
+    local handle = nil
+    if return_3f then
+      handle = sym('do', nil, {quoted=true, filename="src/fennel/macros.fnl", line=359})
+    else
+      handle = sym('print', nil, {quoted=true, filename="src/fennel/macros.fnl", line=359})
+    end
+    return setmetatable({filename="src/fennel/macros.fnl", line=362, bytestart=14027, handle, view(macroexpand(form), {["detect-cycles?"] = false})}, getmetatable(list()))
+  end
+  utils['fennel-module'].metadata:setall(macrodebug_2a, "fnl/arglist", {"form", "return?"}, "fnl/docstring", "Print the resulting form after performing macroexpansion.\nWith a second argument, returns expanded form as a string instead of printing.")
+  local function import_macros_2a(binding1, module_name1, ...)
+    assert((binding1 and module_name1 and (0 == (select("#", ...) % 2))), "expected even number of binding/modulename pairs")
+    for i = 1, select("#", binding1, module_name1, ...), 2 do
+      local binding, modname = select(i, binding1, module_name1, ...)
+      local scope = _G["get-scope"]()
+      local expr = setmetatable({filename="src/fennel/macros.fnl", line=381, bytestart=15181, sym('import-macros', nil, {quoted=true, filename="src/fennel/macros.fnl", line=381}), modname}, getmetatable(list()))
+      local filename = nil
+      if _G["list?"](modname) then
+        filename = modname[1].filename
+      else
+        filename = "unknown"
+      end
+      local _ = nil
+      expr.filename = filename
+      _ = nil
+      local macros_2a = _SPECIALS["require-macros"](expr, scope, {}, binding)
+      if _G["sym?"](binding) then
+        scope.macros[binding[1]] = macros_2a
+      elseif _G["table?"](binding) then
+        for macro_name, _43_0 in pairs(binding) do
+          local _44_ = _43_0
+          local import_key = _44_[1]
+          assert(("function" == type(macros_2a[macro_name])), ("macro " .. macro_name .. " not found in module " .. tostring(modname)))
+          scope.macros[import_key] = macros_2a[macro_name]
+        end
+      end
     end
     return nil
   end
-  do
-    local env = specials["make-compiler-env"](nil, compiler.scopes.compiler, {})
-    load_macros([===[local utils, get_function_metadata = ...
-    local function copy(t)
-      local out = {}
-      for _, v in ipairs(t) do
-        table.insert(out, v)
+  utils['fennel-module'].metadata:setall(import_macros_2a, "fnl/arglist", {"binding1", "module-name1", "..."}, "fnl/docstring", "Bind a table of macros from each macro module according to a binding form.\nEach binding form can be either a symbol or a k/v destructuring table.\nExample:\n  (import-macros mymacros                 :my-macros    ; bind to symbol\n                 {:macro1 alias : macro2} :proj.macros) ; import by name")
+  local function assert_repl_2a(condition, ...)
+    do local _ = {["fnl/arglist"] = {condition, _G["?message"], ...}} end
+    local function add_locals(_46_0, locals)
+      local _47_ = _46_0
+      local parent = _47_["parent"]
+      local symmeta = _47_["symmeta"]
+      for name in pairs(symmeta) do
+        locals[name] = sym(name)
       end
-      return setmetatable(out, getmetatable(t))
-    end
-    utils['fennel-module'].metadata:setall(copy, "fnl/arglist", {"t"})
-    local function __3e_2a(val, ...)
-      local x = val
-      for _, e in ipairs({...}) do
-        local elt = nil
-        if _G["list?"](e) then
-          elt = copy(e)
-        else
-          elt = list(e)
-        end
-        table.insert(elt, 2, x)
-        x = elt
-      end
-      return x
-    end
-    utils['fennel-module'].metadata:setall(__3e_2a, "fnl/arglist", {"val", "..."}, "fnl/docstring", "Thread-first macro.\nTake the first value and splice it into the second form as its first argument.\nThe value of the second form is spliced into the first arg of the third, etc.")
-    local function __3e_3e_2a(val, ...)
-      local x = val
-      for _, e in ipairs({...}) do
-        local elt = nil
-        if _G["list?"](e) then
-          elt = copy(e)
-        else
-          elt = list(e)
-        end
-        table.insert(elt, x)
-        x = elt
-      end
-      return x
-    end
-    utils['fennel-module'].metadata:setall(__3e_3e_2a, "fnl/arglist", {"val", "..."}, "fnl/docstring", "Thread-last macro.\nSame as ->, except splices the value into the last position of each form\nrather than the first.")
-    local function __3f_3e_2a(val, _3fe, ...)
-      if (nil == _3fe) then
-        return val
-      elseif not utils["idempotent-expr?"](val) then
-        return setmetatable({filename="src/fennel/macros.fnl", line=43, bytestart=1272, sym('let', nil, {quoted=true, filename="src/fennel/macros.fnl", line=43}), setmetatable({sym('tmp_3_', nil, {filename="src/fennel/macros.fnl", line=43}), val}, {filename="src/fennel/macros.fnl", line=43}), setmetatable({filename="src/fennel/macros.fnl", line=44, bytestart=1297, sym('-?>', nil, {quoted=true, filename="src/fennel/macros.fnl", line=44}), sym('tmp_3_', nil, {filename="src/fennel/macros.fnl", line=44}), _3fe, ...}, getmetatable(list()))}, getmetatable(list()))
+      if parent then
+        return add_locals(parent, locals)
       else
-        local call = nil
-        if _G["list?"](_3fe) then
-          call = copy(_3fe)
-        else
-          call = list(_3fe)
-        end
-        table.insert(call, 2, val)
-        return setmetatable({filename="src/fennel/macros.fnl", line=47, bytestart=1415, sym('if', nil, {quoted=true, filename="src/fennel/macros.fnl", line=47}), setmetatable({filename="src/fennel/macros.fnl", line=47, bytestart=1419, sym('not=', nil, {quoted=true, filename="src/fennel/macros.fnl", line=47}), sym('nil', nil, {quoted=true, filename="src/fennel/macros.fnl", line=47}), val}, getmetatable(list())), __3f_3e_2a(call, ...)}, getmetatable(list()))
+        return locals
       end
     end
-    utils['fennel-module'].metadata:setall(__3f_3e_2a, "fnl/arglist", {"val", "?e", "..."}, "fnl/docstring", "Nil-safe thread-first macro.\nSame as -> except will short-circuit with nil when it encounters a nil value.")
-    local function __3f_3e_3e_2a(val, _3fe, ...)
-      if (nil == _3fe) then
-        return val
-      elseif not utils["idempotent-expr?"](val) then
-        return setmetatable({filename="src/fennel/macros.fnl", line=57, bytestart=1725, sym('let', nil, {quoted=true, filename="src/fennel/macros.fnl", line=57}), setmetatable({sym('tmp_6_', nil, {filename="src/fennel/macros.fnl", line=57}), val}, {filename="src/fennel/macros.fnl", line=57}), setmetatable({filename="src/fennel/macros.fnl", line=58, bytestart=1750, sym('-?>>', nil, {quoted=true, filename="src/fennel/macros.fnl", line=58}), sym('tmp_6_', nil, {filename="src/fennel/macros.fnl", line=58}), _3fe, ...}, getmetatable(list()))}, getmetatable(list()))
-      else
-        local call = nil
-        if _G["list?"](_3fe) then
-          call = copy(_3fe)
-        else
-          call = list(_3fe)
-        end
-        table.insert(call, val)
-        return setmetatable({filename="src/fennel/macros.fnl", line=61, bytestart=1867, sym('if', nil, {quoted=true, filename="src/fennel/macros.fnl", line=61}), setmetatable({filename="src/fennel/macros.fnl", line=61, bytestart=1871, sym('not=', nil, {quoted=true, filename="src/fennel/macros.fnl", line=61}), val, sym('nil', nil, {quoted=true, filename="src/fennel/macros.fnl", line=61})}, getmetatable(list())), __3f_3e_3e_2a(call, ...)}, getmetatable(list()))
-      end
-    end
-    utils['fennel-module'].metadata:setall(__3f_3e_3e_2a, "fnl/arglist", {"val", "?e", "..."}, "fnl/docstring", "Nil-safe thread-last macro.\nSame as ->> except will short-circuit with nil when it encounters a nil value.")
-    local function _3fdot(tbl, ...)
-      local head = gensym("t")
-      local lookups = setmetatable({filename="src/fennel/macros.fnl", line=69, bytestart=2122, sym('do', nil, {quoted=true, filename="src/fennel/macros.fnl", line=69}), setmetatable({filename="src/fennel/macros.fnl", line=70, bytestart=2145, sym('var', nil, {quoted=true, filename="src/fennel/macros.fnl", line=70}), head, tbl}, getmetatable(list())), head}, getmetatable(list()))
-      for i, k in ipairs({...}) do
-        table.insert(lookups, (i + 2), setmetatable({filename="src/fennel/macros.fnl", line=76, bytestart=2433, sym('if', nil, {quoted=true, filename="src/fennel/macros.fnl", line=76}), setmetatable({filename="src/fennel/macros.fnl", line=76, bytestart=2437, sym('not=', nil, {quoted=true, filename="src/fennel/macros.fnl", line=76}), sym('nil', nil, {quoted=true, filename="src/fennel/macros.fnl", line=76}), head}, getmetatable(list())), setmetatable({filename="src/fennel/macros.fnl", line=76, bytestart=2454, sym('set', nil, {quoted=true, filename="src/fennel/macros.fnl", line=76}), head, setmetatable({filename="src/fennel/macros.fnl", line=76, bytestart=2465, sym('.', nil, {quoted=true, filename="src/fennel/macros.fnl", line=76}), head, k}, getmetatable(list()))}, getmetatable(list()))}, getmetatable(list())))
-      end
-      return lookups
-    end
-    utils['fennel-module'].metadata:setall(_3fdot, "fnl/arglist", {"tbl", "..."}, "fnl/docstring", "Nil-safe table look up.\nSame as . (dot), except will short-circuit with nil when it encounters\na nil value in any of subsequent keys.")
-    local function doto_2a(val, ...)
-      assert((val ~= nil), "missing subject")
-      if not utils["idempotent-expr?"](val) then
-        return setmetatable({filename="src/fennel/macros.fnl", line=83, bytestart=2683, sym('let', nil, {quoted=true, filename="src/fennel/macros.fnl", line=83}), setmetatable({sym('tmp_9_', nil, {filename="src/fennel/macros.fnl", line=83}), val}, {filename="src/fennel/macros.fnl", line=83}), setmetatable({filename="src/fennel/macros.fnl", line=84, bytestart=2707, sym('doto', nil, {quoted=true, filename="src/fennel/macros.fnl", line=84}), sym('tmp_9_', nil, {filename="src/fennel/macros.fnl", line=84}), ...}, getmetatable(list()))}, getmetatable(list()))
-      else
-        local form = setmetatable({filename="src/fennel/macros.fnl", line=85, bytestart=2741, sym('do', nil, {quoted=true, filename="src/fennel/macros.fnl", line=85})}, getmetatable(list()))
-        for _, elt in ipairs({...}) do
-          local elt0 = nil
-          if _G["list?"](elt) then
-            elt0 = copy(elt)
-          else
-            elt0 = list(elt)
-          end
-          table.insert(elt0, 2, val)
-          table.insert(form, elt0)
-        end
-        table.insert(form, val)
-        return form
-      end
-    end
-    utils['fennel-module'].metadata:setall(doto_2a, "fnl/arglist", {"val", "..."}, "fnl/docstring", "Evaluate val and splice it into the first argument of subsequent forms.")
-    local function when_2a(condition, body1, ...)
-      assert(body1, "expected body")
-      return setmetatable({filename="src/fennel/macros.fnl", line=96, bytestart=3090, sym('if', nil, {quoted=true, filename="src/fennel/macros.fnl", line=96}), condition, setmetatable({filename="src/fennel/macros.fnl", line=97, bytestart=3112, sym('do', nil, {quoted=true, filename="src/fennel/macros.fnl", line=97}), body1, ...}, getmetatable(list()))}, getmetatable(list()))
-    end
-    utils['fennel-module'].metadata:setall(when_2a, "fnl/arglist", {"condition", "body1", "..."}, "fnl/docstring", "Evaluate body for side-effects only when condition is truthy.")
-    local function with_open_2a(closable_bindings, ...)
-      local vararg_3f = _G["get-scope"]().vararg
-      local bodyfn = nil
-      if vararg_3f then
-        bodyfn = setmetatable({filename="src/fennel/macros.fnl", line=107, bytestart=3481, sym('fn', nil, {quoted=true, filename="src/fennel/macros.fnl", line=107}), setmetatable({_VARARG}, {filename="src/fennel/macros.fnl", line=107}), ...}, getmetatable(list()))
-      else
-        bodyfn = setmetatable({filename="src/fennel/macros.fnl", line=108, bytestart=3517, sym('fn', nil, {quoted=true, filename="src/fennel/macros.fnl", line=108}), setmetatable({}, {filename="src/fennel/macros.fnl", line=108}), ...}, getmetatable(list()))
-      end
-      local closer = setmetatable({filename="src/fennel/macros.fnl", line=109, bytestart=3547, sym('fn', nil, {quoted=true, filename="src/fennel/macros.fnl", line=109}), sym('close-handlers_13_', nil, {filename="src/fennel/macros.fnl", line=109}), setmetatable({sym('ok_14_', nil, {filename="src/fennel/macros.fnl", line=109}), _VARARG}, {filename="src/fennel/macros.fnl", line=109}), setmetatable({filename="src/fennel/macros.fnl", line=110, bytestart=3595, sym('if', nil, {quoted=true, filename="src/fennel/macros.fnl", line=110}), sym('ok_14_', nil, {filename="src/fennel/macros.fnl", line=110}), _VARARG, setmetatable({filename="src/fennel/macros.fnl", line=110, bytestart=3607, sym('error', nil, {quoted=true, filename="src/fennel/macros.fnl", line=110}), _VARARG, 0}, getmetatable(list()))}, getmetatable(list()))}, getmetatable(list()))
-      local traceback = setmetatable({filename="src/fennel/macros.fnl", line=111, bytestart=3642, sym('.', nil, {quoted=true, filename="src/fennel/macros.fnl", line=111}), setmetatable({filename="src/fennel/macros.fnl", line=111, bytestart=3645, sym('or', nil, {quoted=true, filename="src/fennel/macros.fnl", line=111}), setmetatable({filename="src/fennel/macros.fnl", line=111, bytestart=3649, sym('?.', nil, {quoted=true, filename="src/fennel/macros.fnl", line=111}), sym('_G', nil, {quoted=true, filename="src/fennel/macros.fnl", line=111}), "package", "loaded", _G["fennel-module-name"]()}, getmetatable(list())), sym('_G.debug', nil, {quoted=true, filename="src/fennel/macros.fnl", line=112}), setmetatable({["traceback"]=setmetatable({filename=nil, line=nil, bytestart=nil, sym('hashfn', nil, {quoted=true, filename=nil, line=nil}), ""}, getmetatable(list()))}, {filename="src/fennel/macros.fnl", line=112})}, getmetatable(list())), "traceback"}, getmetatable(list()))
-      for i = 1, #closable_bindings, 2 do
-        assert(_G["sym?"](closable_bindings[i]), "with-open only allows symbols in bindings")
-        table.insert(closer, 4, setmetatable({filename="src/fennel/macros.fnl", line=116, bytestart=3940, sym(':', nil, {quoted=true, filename="src/fennel/macros.fnl", line=116}), closable_bindings[i], "close"}, getmetatable(list())))
-      end
-      local function _18_(...)
-        if vararg_3f then
-          return setmetatable({filename="src/fennel/macros.fnl", line=122, bytestart=4147, sym('let', nil, {quoted=true, filename="src/fennel/macros.fnl", line=122}), setmetatable({sym('args_15_', nil, {filename="src/fennel/macros.fnl", line=122}), setmetatable({_VARARG}, {filename="src/fennel/macros.fnl", line=122}), sym('n_16_', nil, {filename="src/fennel/macros.fnl", line=123}), setmetatable({filename="src/fennel/macros.fnl", line=123, bytestart=4188, sym('select', nil, {quoted=true, filename="src/fennel/macros.fnl", line=123}), "#", _VARARG}, getmetatable(list())), sym('unpack_17_', nil, {filename="src/fennel/macros.fnl", line=124}), setmetatable({filename="src/fennel/macros.fnl", line=124, bytestart=4232, sym('or', nil, {quoted=true, filename="src/fennel/macros.fnl", line=124}), sym('_G.unpack', nil, {quoted=true, filename="src/fennel/macros.fnl", line=124}), sym('_G.table.unpack', nil, {quoted=true, filename="src/fennel/macros.fnl", line=124})}, getmetatable(list()))}, {filename="src/fennel/macros.fnl", line=122}), setmetatable({filename="src/fennel/macros.fnl", line=125, bytestart=4280, sym('_G.xpcall', nil, {quoted=true, filename="src/fennel/macros.fnl", line=125}), setmetatable({filename=nil, line=nil, bytestart=nil, sym('hashfn', nil, {quoted=true, filename=nil, line=nil}), setmetatable({filename="src/fennel/macros.fnl", line=125, bytestart=4292, bodyfn, setmetatable({filename="src/fennel/macros.fnl", line=125, bytestart=4301, sym('unpack_17_', nil, {filename="src/fennel/macros.fnl", line=125}), sym('args_15_', nil, {filename="src/fennel/macros.fnl", line=125}), 1, sym('n_16_', nil, {filename="src/fennel/macros.fnl", line=125})}, getmetatable(list()))}, getmetatable(list()))}, getmetatable(list())), traceback}, getmetatable(list()))}, getmetatable(list()))
-        else
-          return setmetatable({filename="src/fennel/macros.fnl", line=126, bytestart=4350, sym('_G.xpcall', nil, {quoted=true, filename="src/fennel/macros.fnl", line=126}), bodyfn, traceback}, getmetatable(list()))
+    utils['fennel-module'].metadata:setall(add_locals, "fnl/arglist", {"#<table>", "locals"})
+    return setmetatable({filename="src/fennel/macros.fnl", line=406, bytestart=16400, sym('let', nil, {quoted=true, filename="src/fennel/macros.fnl", line=406}), setmetatable({sym('unpack_49_', nil, {filename="src/fennel/macros.fnl", line=406}), setmetatable({filename="src/fennel/macros.fnl", line=406, bytestart=16414, sym('or', nil, {quoted=true, filename="src/fennel/macros.fnl", line=406}), sym('table.unpack', nil, {quoted=true, filename="src/fennel/macros.fnl", line=406}), sym('_G.unpack', nil, {quoted=true, filename="src/fennel/macros.fnl", line=406})}, getmetatable(list())), sym('pack_51_', nil, {filename="src/fennel/macros.fnl", line=407}), setmetatable({filename="src/fennel/macros.fnl", line=407, bytestart=16457, sym('or', nil, {quoted=true, filename="src/fennel/macros.fnl", line=407}), sym('table.pack', nil, {quoted=true, filename="src/fennel/macros.fnl", line=407}), setmetatable({filename=nil, line=nil, bytestart=nil, sym('hashfn', nil, {quoted=true, filename=nil, line=nil}), setmetatable({filename="src/fennel/macros.fnl", line=407, bytestart=16473, sym('doto', nil, {quoted=true, filename="src/fennel/macros.fnl", line=407}), setmetatable({sym('$...', nil, {quoted=true, filename="src/fennel/macros.fnl", line=407})}, {filename="src/fennel/macros.fnl", line=407}), setmetatable({filename="src/fennel/macros.fnl", line=407, bytestart=16486, sym('tset', nil, {quoted=true, filename="src/fennel/macros.fnl", line=407}), "n", setmetatable({filename="src/fennel/macros.fnl", line=407, bytestart=16495, sym('select', nil, {quoted=true, filename="src/fennel/macros.fnl", line=407}), "#", sym('$...', nil, {quoted=true, filename="src/fennel/macros.fnl", line=407})}, getmetatable(list()))}, getmetatable(list()))}, getmetatable(list()))}, getmetatable(list()))}, getmetatable(list())), sym('vals_50_', nil, {filename="src/fennel/macros.fnl", line=410}), setmetatable({filename="src/fennel/macros.fnl", line=410, bytestart=16668, sym('pack_51_', nil, {filename="src/fennel/macros.fnl", line=410}), condition, ...}, getmetatable(list())), sym('condition_52_', nil, {filename="src/fennel/macros.fnl", line=411}), setmetatable({filename="src/fennel/macros.fnl", line=411, bytestart=16712, sym('.', nil, {quoted=true, filename="src/fennel/macros.fnl", line=411}), sym('vals_50_', nil, {filename="src/fennel/macros.fnl", line=411}), 1}, getmetatable(list())), sym('message_53_', nil, {filename="src/fennel/macros.fnl", line=412}), setmetatable({filename="src/fennel/macros.fnl", line=412, bytestart=16742, sym('or', nil, {quoted=true, filename="src/fennel/macros.fnl", line=412}), setmetatable({filename="src/fennel/macros.fnl", line=412, bytestart=16746, sym('.', nil, {quoted=true, filename="src/fennel/macros.fnl", line=412}), sym('vals_50_', nil, {filename="src/fennel/macros.fnl", line=412}), 2}, getmetatable(list())), "assertion failed, entering repl."}, getmetatable(list()))}, {filename="src/fennel/macros.fnl", line=406}), setmetatable({filename="src/fennel/macros.fnl", line=413, bytestart=16800, sym('if', nil, {quoted=true, filename="src/fennel/macros.fnl", line=413}), setmetatable({filename="src/fennel/macros.fnl", line=413, bytestart=16804, sym('not', nil, {quoted=true, filename="src/fennel/macros.fnl", line=413}), sym('condition_52_', nil, {filename="src/fennel/macros.fnl", line=413})}, getmetatable(list())), setmetatable({filename="src/fennel/macros.fnl", line=414, bytestart=16830, sym('let', nil, {quoted=true, filename="src/fennel/macros.fnl", line=414}), setmetatable({sym('opts_54_', nil, {filename="src/fennel/macros.fnl", line=414}), setmetatable({["assert-repl?"]=true}, {filename="src/fennel/macros.fnl", line=414}), sym('fennel_55_', nil, {filename="src/fennel/macros.fnl", line=415}), setmetatable({filename="src/fennel/macros.fnl", line=415, bytestart=16886, sym('require', nil, {quoted=true, filename="src/fennel/macros.fnl", line=415}), _G["fennel-module-name"]()}, getmetatable(list())), sym('locals_56_', nil, {filename="src/fennel/macros.fnl", line=416}), add_locals(_G["get-scope"](), {})}, {filename="src/fennel/macros.fnl", line=414}), setmetatable({filename="src/fennel/macros.fnl", line=417, bytestart=16982, sym('set', nil, {quoted=true, filename="src/fennel/macros.fnl", line=417}), sym('opts_54_.message', nil, {filename="src/fennel/macros.fnl", line=417}), setmetatable({filename="src/fennel/macros.fnl", line=417, bytestart=17001, sym('fennel_55_.traceback', nil, {filename="src/fennel/macros.fnl", line=417}), sym('message_53_', nil, {filename="src/fennel/macros.fnl", line=417})}, getmetatable(list()))}, getmetatable(list())), setmetatable({filename="src/fennel/macros.fnl", line=418, bytestart=17042, sym('each', nil, {quoted=true, filename="src/fennel/macros.fnl", line=418}), setmetatable({sym('k_57_', nil, {filename="src/fennel/macros.fnl", line=418}), sym('v_58_', nil, {filename="src/fennel/macros.fnl", line=418}), setmetatable({filename="src/fennel/macros.fnl", line=418, bytestart=17055, sym('pairs', nil, {quoted=true, filename="src/fennel/macros.fnl", line=418}), sym('_G', nil, {quoted=true, filename="src/fennel/macros.fnl", line=418})}, getmetatable(list()))}, {filename="src/fennel/macros.fnl", line=418}), setmetatable({filename="src/fennel/macros.fnl", line=419, bytestart=17080, sym('when', nil, {quoted=true, filename="src/fennel/macros.fnl", line=419}), setmetatable({filename="src/fennel/macros.fnl", line=419, bytestart=17086, sym('=', nil, {quoted=true, filename="src/fennel/macros.fnl", line=419}), sym('nil', nil, {quoted=true, filename="src/fennel/macros.fnl", line=419}), setmetatable({filename="src/fennel/macros.fnl", line=419, bytestart=17093, sym('.', nil, {quoted=true, filename="src/fennel/macros.fnl", line=419}), sym('locals_56_', nil, {filename="src/fennel/macros.fnl", line=419}), sym('k_57_', nil, {filename="src/fennel/macros.fnl", line=419})}, getmetatable(list()))}, getmetatable(list())), setmetatable({filename="src/fennel/macros.fnl", line=419, bytestart=17109, sym('tset', nil, {quoted=true, filename="src/fennel/macros.fnl", line=419}), sym('locals_56_', nil, {filename="src/fennel/macros.fnl", line=419}), sym('k_57_', nil, {filename="src/fennel/macros.fnl", line=419}), sym('v_58_', nil, {filename="src/fennel/macros.fnl", line=419})}, getmetatable(list()))}, getmetatable(list()))}, getmetatable(list())), setmetatable({filename="src/fennel/macros.fnl", line=420, bytestart=17143, sym('set', nil, {quoted=true, filename="src/fennel/macros.fnl", line=420}), sym('opts_54_.env', nil, {filename="src/fennel/macros.fnl", line=420}), sym('locals_56_', nil, {filename="src/fennel/macros.fnl", line=420})}, getmetatable(list())), setmetatable({filename="src/fennel/macros.fnl", line=421, bytestart=17178, sym('_G.assert', nil, {quoted=true, filename="src/fennel/macros.fnl", line=421}), setmetatable({filename="src/fennel/macros.fnl", line=421, bytestart=17189, sym('fennel_55_.repl', nil, {filename="src/fennel/macros.fnl", line=421}), sym('opts_54_', nil, {filename="src/fennel/macros.fnl", line=421})}, getmetatable(list()))}, getmetatable(list()))}, getmetatable(list())), setmetatable({filename="src/fennel/macros.fnl", line=422, bytestart=17221, sym('values', nil, {quoted=true, filename="src/fennel/macros.fnl", line=422}), setmetatable({filename="src/fennel/macros.fnl", line=422, bytestart=17229, sym('unpack_49_', nil, {filename="src/fennel/macros.fnl", line=422}), sym('vals_50_', nil, {filename="src/fennel/macros.fnl", line=422}), 1, sym('vals_50_.n', nil, {filename="src/fennel/macros.fnl", line=422})}, getmetatable(list()))}, getmetatable(list()))}, getmetatable(list()))}, getmetatable(list()))
+  end
+  utils['fennel-module'].metadata:setall(assert_repl_2a, "fnl/arglist", {"condition", "..."}, "fnl/docstring", "Enter into a debug REPL  and print the message when condition is false/nil.\nWorks as a drop-in replacement for Lua's `assert`.\nREPL `,return` command returns values to assert in place to continue execution.")
+  return {["->"] = __3e_2a, ["->>"] = __3e_3e_2a, ["-?>"] = __3f_3e_2a, ["-?>>"] = __3f_3e_3e_2a, ["?."] = _3fdot, ["\206\187"] = lambda_2a, ["assert-repl"] = assert_repl_2a, ["import-macros"] = import_macros_2a, ["pick-args"] = pick_args_2a, ["with-open"] = with_open_2a, accumulate = accumulate_2a, collect = collect_2a, doto = doto_2a, faccumulate = faccumulate_2a, fcollect = fcollect_2a, icollect = icollect_2a, lambda = lambda_2a, macro = macro_2a, macrodebug = macrodebug_2a, partial = partial_2a, when = when_2a}
+  ]===], env)
+  load_macros([===[local utils = ...
+  local function with(opts, k)
+    local _1_0 = utils.copy(opts)
+    _1_0[k] = true
+    return _1_0
+  end
+  utils['fennel-module'].metadata:setall(with, "fnl/arglist", {"opts", "k"})
+  local function without(opts, k)
+    local _2_0 = utils.copy(opts)
+    _2_0[k] = nil
+    return _2_0
+  end
+  utils['fennel-module'].metadata:setall(without, "fnl/arglist", {"opts", "k"})
+  local function case_values(vals, pattern, pins, case_pattern, opts)
+    local condition = setmetatable({filename="src/fennel/match.fnl", line=16, bytestart=372, sym('and', nil, {quoted=true, filename="src/fennel/match.fnl", line=16})}, getmetatable(list()))
+    local bindings = {}
+    for i, pat in ipairs(pattern) do
+      local subcondition, subbindings = case_pattern({vals[i]}, pat, pins, without(opts, "multival?"))
+      table.insert(condition, subcondition)
+      local tbl_17_ = bindings
+      local i_18_ = #tbl_17_
+      for _, b in ipairs(subbindings) do
+        local val_19_ = b
+        if (nil ~= val_19_) then
+          i_18_ = (i_18_ + 1)
+          tbl_17_[i_18_] = val_19_
         end
       end
-      return setmetatable({filename="src/fennel/macros.fnl", line=117, bytestart=3983, sym('let', nil, {quoted=true, filename="src/fennel/macros.fnl", line=117}), closable_bindings, closer, setmetatable({filename="src/fennel/macros.fnl", line=119, bytestart=4029, sym('close-handlers_13_', nil, {filename="src/fennel/macros.fnl", line=119}), _18_(...)}, getmetatable(list()))}, getmetatable(list()))
     end
-    utils['fennel-module'].metadata:setall(with_open_2a, "fnl/arglist", {"closable-bindings", "..."}, "fnl/docstring", "Like `let`, but invokes (v:close) on each binding after evaluating the body.\nThe body is evaluated inside `xpcall` so that bound values will be closed upon\nencountering an error before propagating it.")
-    local function extract_into(iter_tbl, iter_out)
-      local into, found_3f = {}
-      for i = #iter_tbl, 2, -1 do
-        local item = iter_tbl[i]
-        if (_G["sym?"](item, "&into") or ("into" == item)) then
-          assert(not found_3f, "expected only one &into clause")
-          found_3f = true
-          into = iter_tbl[(i + 1)]
-          table.remove(iter_out, i)
-          table.remove(iter_out, i)
+    return condition, bindings
+  end
+  utils['fennel-module'].metadata:setall(case_values, "fnl/arglist", {"vals", "pattern", "pins", "case-pattern", "opts"})
+  local function case_table(val, pattern, pins, case_pattern, opts, _3ftop)
+    local condition = nil
+    if ("table" == _3ftop) then
+      condition = setmetatable({filename="src/fennel/match.fnl", line=26, bytestart=833, sym('and', nil, {quoted=true, filename="src/fennel/match.fnl", line=26})}, getmetatable(list()))
+    else
+      condition = setmetatable({filename="src/fennel/match.fnl", line=26, bytestart=840, sym('and', nil, {quoted=true, filename="src/fennel/match.fnl", line=26}), setmetatable({filename="src/fennel/match.fnl", line=26, bytestart=845, sym('=', nil, {quoted=true, filename="src/fennel/match.fnl", line=26}), setmetatable({filename="src/fennel/match.fnl", line=26, bytestart=848, sym('_G.type', nil, {quoted=true, filename="src/fennel/match.fnl", line=26}), val}, getmetatable(list())), "table"}, getmetatable(list()))}, getmetatable(list()))
+    end
+    local bindings = {}
+    for k, pat in pairs(pattern) do
+      if _G["sym?"](pat, "&") then
+        local rest_pat = pattern[(k + 1)]
+        local rest_val = setmetatable({filename="src/fennel/match.fnl", line=31, bytestart=1023, sym('select', nil, {quoted=true, filename="src/fennel/match.fnl", line=31}), k, setmetatable({filename="src/fennel/match.fnl", line=31, bytestart=1034, setmetatable({filename="src/fennel/match.fnl", line=31, bytestart=1035, sym('or', nil, {quoted=true, filename="src/fennel/match.fnl", line=31}), sym('table.unpack', nil, {quoted=true, filename="src/fennel/match.fnl", line=31}), sym('_G.unpack', nil, {quoted=true, filename="src/fennel/match.fnl", line=31})}, getmetatable(list())), val}, getmetatable(list()))}, getmetatable(list()))
+        local subcondition = case_table(setmetatable({filename="src/fennel/match.fnl", line=32, bytestart=1112, sym('pick-values', nil, {quoted=true, filename="src/fennel/match.fnl", line=32}), 1, rest_val}, getmetatable(list())), rest_pat, pins, case_pattern, without(opts, "multival?"))
+        if not _G["sym?"](rest_pat) then
+          table.insert(condition, subcondition)
         end
-      end
-      assert((not found_3f or _G["sym?"](into) or _G["table?"](into) or _G["list?"](into)), "expected table, function call, or symbol in &into clause")
-      return (found_3f and into), iter_out
-    end
-    utils['fennel-module'].metadata:setall(extract_into, "fnl/arglist", {"iter-tbl", "iter-out"})
-    local function collect_2a(iter_tbl, key_expr, value_expr, ...)
-      do local _ = {["fnl/arglist"] = {{key, value, _G["*iterator-values"]}, _G["values-tuple"]}} end
-      assert((_G["sequence?"](iter_tbl) and (2 <= #iter_tbl)), "expected iterator binding table")
-      assert((nil ~= key_expr), "expected key and value expression")
-      assert((nil == ...), "expected 1 or 2 body expressions; wrap multiple expressions with do")
-      assert((value_expr or _G["list?"](key_expr)), "need key and value")
-      local kv_expr = nil
-      if (nil == value_expr) then
-        kv_expr = key_expr
-      else
-        kv_expr = setmetatable({filename="src/fennel/macros.fnl", line=174, bytestart=6326, sym('values', nil, {quoted=true, filename="src/fennel/macros.fnl", line=174}), key_expr, value_expr}, getmetatable(list()))
-      end
-      local into, intoless_iter = extract_into(iter_tbl, copy(iter_tbl))
-      return setmetatable({filename="src/fennel/macros.fnl", line=176, bytestart=6433, sym('let', nil, {quoted=true, filename="src/fennel/macros.fnl", line=176}), setmetatable({sym('tbl_21_', nil, {filename="src/fennel/macros.fnl", line=176}), (into or {})}, {filename="src/fennel/macros.fnl", line=176}), setmetatable({filename="src/fennel/macros.fnl", line=177, bytestart=6466, sym('each', nil, {quoted=true, filename="src/fennel/macros.fnl", line=177}), intoless_iter, setmetatable({filename="src/fennel/macros.fnl", line=178, bytestart=6496, sym('let', nil, {quoted=true, filename="src/fennel/macros.fnl", line=178}), setmetatable({setmetatable({filename="src/fennel/macros.fnl", line=178, bytestart=6502, sym('k_22_', nil, {filename="src/fennel/macros.fnl", line=178}), sym('v_23_', nil, {filename="src/fennel/macros.fnl", line=178})}, getmetatable(list())), kv_expr}, {filename="src/fennel/macros.fnl", line=178}), setmetatable({filename="src/fennel/macros.fnl", line=179, bytestart=6531, sym('if', nil, {quoted=true, filename="src/fennel/macros.fnl", line=179}), setmetatable({filename="src/fennel/macros.fnl", line=179, bytestart=6535, sym('and', nil, {quoted=true, filename="src/fennel/macros.fnl", line=179}), setmetatable({filename="src/fennel/macros.fnl", line=179, bytestart=6540, sym('not=', nil, {quoted=true, filename="src/fennel/macros.fnl", line=179}), sym('k_22_', nil, {filename="src/fennel/macros.fnl", line=179}), sym('nil', nil, {quoted=true, filename="src/fennel/macros.fnl", line=179})}, getmetatable(list())), setmetatable({filename="src/fennel/macros.fnl", line=179, bytestart=6554, sym('not=', nil, {quoted=true, filename="src/fennel/macros.fnl", line=179}), sym('v_23_', nil, {filename="src/fennel/macros.fnl", line=179}), sym('nil', nil, {quoted=true, filename="src/fennel/macros.fnl", line=179})}, getmetatable(list()))}, getmetatable(list())), setmetatable({filename="src/fennel/macros.fnl", line=180, bytestart=6582, sym('tset', nil, {quoted=true, filename="src/fennel/macros.fnl", line=180}), sym('tbl_21_', nil, {filename="src/fennel/macros.fnl", line=180}), sym('k_22_', nil, {filename="src/fennel/macros.fnl", line=180}), sym('v_23_', nil, {filename="src/fennel/macros.fnl", line=180})}, getmetatable(list()))}, getmetatable(list()))}, getmetatable(list()))}, getmetatable(list())), sym('tbl_21_', nil, {filename="src/fennel/macros.fnl", line=181})}, getmetatable(list()))
-    end
-    utils['fennel-module'].metadata:setall(collect_2a, "fnl/arglist", {"iter-tbl", "key-expr", "value-expr", "..."}, "fnl/docstring", "Return a table made by running an iterator and evaluating an expression that\nreturns key-value pairs to be inserted sequentially into the table.  This can\nbe thought of as a table comprehension. The body should provide two expressions\n(used as key and value) or nil, which causes it to be omitted.\n\nFor example,\n  (collect [k v (pairs {:apple \"red\" :orange \"orange\"})]\n    (values v k))\nreturns\n  {:red \"apple\" :orange \"orange\"}\n\nSupports an &into clause after the iterator to put results in an existing table.\nSupports early termination with an &until clause.\n\nSupports two separate body forms instead of one to bind the key and value\nseparately.\n\nFor example,\n  (collect [k v (pairs {:apple \"red\" :orange \"orange\"})]\n    (.. v \" fruit\")\n    (.. k \"-color\"))\nreturns\n  {:red-color \"apple fruit\" :orange-color \"orange fruit\"}")
-    local function seq_collect(how, iter_tbl, value_expr, ...)
-      assert((nil ~= value_expr), "expected table value expression")
-      assert((nil == ...), "expected exactly one body expression. Wrap multiple expressions in do")
-      local into, intoless_iter = extract_into(iter_tbl, copy(iter_tbl))
-      if into then
-        return setmetatable({filename="src/fennel/macros.fnl", line=193, bytestart=7116, sym('let', nil, {quoted=true, filename="src/fennel/macros.fnl", line=193}), setmetatable({sym('tbl_24_', nil, {filename="src/fennel/macros.fnl", line=193}), into}, {filename="src/fennel/macros.fnl", line=193}), setmetatable({filename="src/fennel/macros.fnl", line=194, bytestart=7145, how, intoless_iter, setmetatable({filename="src/fennel/macros.fnl", line=194, bytestart=7166, sym('let', nil, {quoted=true, filename="src/fennel/macros.fnl", line=194}), setmetatable({sym('val_25_', nil, {filename="src/fennel/macros.fnl", line=194}), value_expr}, {filename="src/fennel/macros.fnl", line=194}), setmetatable({filename="src/fennel/macros.fnl", line=195, bytestart=7224, sym('table.insert', nil, {quoted=true, filename="src/fennel/macros.fnl", line=195}), sym('tbl_24_', nil, {filename="src/fennel/macros.fnl", line=195}), sym('val_25_', nil, {filename="src/fennel/macros.fnl", line=195})}, getmetatable(list()))}, getmetatable(list()))}, getmetatable(list())), sym('tbl_24_', nil, {filename="src/fennel/macros.fnl", line=196})}, getmetatable(list()))
-      else
-        return setmetatable({filename="src/fennel/macros.fnl", line=200, bytestart=7500, sym('let', nil, {quoted=true, filename="src/fennel/macros.fnl", line=200}), setmetatable({sym('tbl_26_', nil, {filename="src/fennel/macros.fnl", line=200}), setmetatable({}, {filename="src/fennel/macros.fnl", line=200})}, {filename="src/fennel/macros.fnl", line=200}), setmetatable({filename="src/fennel/macros.fnl", line=201, bytestart=7526, sym('var', nil, {quoted=true, filename="src/fennel/macros.fnl", line=201}), sym('i_27_', nil, {filename="src/fennel/macros.fnl", line=201}), 0}, getmetatable(list())), setmetatable({filename="src/fennel/macros.fnl", line=202, bytestart=7548, how, iter_tbl, setmetatable({filename="src/fennel/macros.fnl", line=203, bytestart=7581, sym('let', nil, {quoted=true, filename="src/fennel/macros.fnl", line=203}), setmetatable({sym('val_28_', nil, {filename="src/fennel/macros.fnl", line=203}), value_expr}, {filename="src/fennel/macros.fnl", line=203}), setmetatable({filename="src/fennel/macros.fnl", line=204, bytestart=7624, sym('when', nil, {quoted=true, filename="src/fennel/macros.fnl", line=204}), setmetatable({filename="src/fennel/macros.fnl", line=204, bytestart=7630, sym('not=', nil, {quoted=true, filename="src/fennel/macros.fnl", line=204}), sym('nil', nil, {quoted=true, filename="src/fennel/macros.fnl", line=204}), sym('val_28_', nil, {filename="src/fennel/macros.fnl", line=204})}, getmetatable(list())), setmetatable({filename="src/fennel/macros.fnl", line=205, bytestart=7667, sym('set', nil, {quoted=true, filename="src/fennel/macros.fnl", line=205}), sym('i_27_', nil, {filename="src/fennel/macros.fnl", line=205}), setmetatable({filename="src/fennel/macros.fnl", line=205, bytestart=7675, sym('+', nil, {quoted=true, filename="src/fennel/macros.fnl", line=205}), sym('i_27_', nil, {filename="src/fennel/macros.fnl", line=205}), 1}, getmetatable(list()))}, getmetatable(list())), setmetatable({filename="src/fennel/macros.fnl", line=206, bytestart=7706, sym('tset', nil, {quoted=true, filename="src/fennel/macros.fnl", line=206}), sym('tbl_26_', nil, {filename="src/fennel/macros.fnl", line=206}), sym('i_27_', nil, {filename="src/fennel/macros.fnl", line=206}), sym('val_28_', nil, {filename="src/fennel/macros.fnl", line=206})}, getmetatable(list()))}, getmetatable(list()))}, getmetatable(list()))}, getmetatable(list())), sym('tbl_26_', nil, {filename="src/fennel/macros.fnl", line=207})}, getmetatable(list()))
-      end
-    end
-    utils['fennel-module'].metadata:setall(seq_collect, "fnl/arglist", {"how", "iter-tbl", "value-expr", "..."}, "fnl/docstring", "Common part between icollect and fcollect for producing sequential tables.\n\nIteration code only differs in using the for or each keyword, the rest\nof the generated code is identical.")
-    local function icollect_2a(iter_tbl, value_expr, ...)
-      do local _ = {["fnl/arglist"] = {{index, value, _G["*iterator-values"]}, value_expr}} end
-      assert((_G["sequence?"](iter_tbl) and (2 <= #iter_tbl)), "expected iterator binding table")
-      return seq_collect(sym('each', nil, {quoted=true, filename="src/fennel/macros.fnl", line=227}), iter_tbl, value_expr, ...)
-    end
-    utils['fennel-module'].metadata:setall(icollect_2a, "fnl/arglist", {"iter-tbl", "value-expr", "..."}, "fnl/docstring", "Return a sequential table made by running an iterator and evaluating an\nexpression that returns values to be inserted sequentially into the table.\nThis can be thought of as a table comprehension. If the body evaluates to nil\nthat element is omitted.\n\nFor example,\n  (icollect [_ v (ipairs [1 2 3 4 5])]\n    (when (not= v 3)\n      (* v v)))\nreturns\n  [1 4 16 25]\n\nSupports an &into clause after the iterator to put results in an existing table.\nSupports early termination with an &until clause.")
-    local function fcollect_2a(iter_tbl, value_expr, ...)
-      do local _ = {["fnl/arglist"] = {{index, start, stop, _G["?step"]}, value_expr}} end
-      assert((_G["sequence?"](iter_tbl) and (2 < #iter_tbl)), "expected range binding table")
-      return seq_collect(sym('for', nil, {quoted=true, filename="src/fennel/macros.fnl", line=247}), iter_tbl, value_expr, ...)
-    end
-    utils['fennel-module'].metadata:setall(fcollect_2a, "fnl/arglist", {"iter-tbl", "value-expr", "..."}, "fnl/docstring", "Return a sequential table made by advancing a range as specified by\nfor, and evaluating an expression that returns values to be inserted\nsequentially into the table.  This can be thought of as a range\ncomprehension. If the body evaluates to nil that element is omitted.\n\nFor example,\n  (fcollect [i 1 10 2]\n    (when (not= i 3)\n      (* i i)))\nreturns\n  [1 25 49 81]\n\nSupports an &into clause after the range to put results in an existing table.\nSupports early termination with an &until clause.")
-    local function accumulate_impl(for_3f, iter_tbl, body, ...)
-      assert((_G["sequence?"](iter_tbl) and (4 <= #iter_tbl)), "expected initial value and iterator binding table")
-      assert((nil ~= body), "expected body expression")
-      assert((nil == ...), "expected exactly one body expression. Wrap multiple expressions with do")
-      local _30_ = iter_tbl
-      local accum_var = _30_[1]
-      local accum_init = _30_[2]
-      local iter = nil
-      local function _31_(...)
-        if for_3f then
-          return "for"
-        else
-          return "each"
-        end
-      end
-      iter = sym(_31_(...))
-      local function _32_(...)
-        if _G["list?"](accum_var) then
-          return list(sym("values"), unpack(accum_var))
-        else
-          return accum_var
-        end
-      end
-      return setmetatable({filename="src/fennel/macros.fnl", line=257, bytestart=9697, sym('do', nil, {quoted=true, filename="src/fennel/macros.fnl", line=257}), setmetatable({filename="src/fennel/macros.fnl", line=258, bytestart=9708, sym('var', nil, {quoted=true, filename="src/fennel/macros.fnl", line=258}), accum_var, accum_init}, getmetatable(list())), setmetatable({filename="src/fennel/macros.fnl", line=259, bytestart=9744, iter, {unpack(iter_tbl, 3)}, setmetatable({filename="src/fennel/macros.fnl", line=260, bytestart=9788, sym('set', nil, {quoted=true, filename="src/fennel/macros.fnl", line=260}), accum_var, body}, getmetatable(list()))}, getmetatable(list())), _32_(...)}, getmetatable(list()))
-    end
-    utils['fennel-module'].metadata:setall(accumulate_impl, "fnl/arglist", {"for?", "iter-tbl", "body", "..."})
-    local function accumulate_2a(iter_tbl, body, ...)
-      do local _ = {["fnl/arglist"] = {{accumulator, _G["initial-value"], key, value, _G["*iterator-values"]}, _G["value-expr"]}} end
-      return accumulate_impl(false, iter_tbl, body, ...)
-    end
-    utils['fennel-module'].metadata:setall(accumulate_2a, "fnl/arglist", {"iter-tbl", "body", "..."}, "fnl/docstring", "Accumulation macro.\n\nIt takes a binding table and an expression as its arguments.  In the binding\ntable, the first form starts out bound to the second value, which is an initial\naccumulator. The rest are an iterator binding table in the format `each` takes.\n\nIt runs through the iterator in each step of which the given expression is\nevaluated, and the accumulator is set to the value of the expression. It\neventually returns the final value of the accumulator.\n\nFor example,\n  (accumulate [total 0\n               _ n (pairs {:apple 2 :orange 3})]\n    (+ total n))\nreturns 5")
-    local function faccumulate_2a(iter_tbl, body, ...)
-      do local _ = {["fnl/arglist"] = {{accumulator, _G["initial-value"], index, start, stop, _G["?step"]}, _G["value-expr"]}} end
-      return accumulate_impl(true, iter_tbl, body, ...)
-    end
-    utils['fennel-module'].metadata:setall(faccumulate_2a, "fnl/arglist", {"iter-tbl", "body", "..."}, "fnl/docstring", "Identical to accumulate, but after the accumulator the binding table is the\nsame as `for` instead of `each`. Like collect to fcollect, will iterate over a\nnumerical range like `for` rather than an iterator.")
-    local function partial_2a(f, ...)
-      assert(f, "expected a function to partially apply")
-      local bindings = {}
-      local args = {}
-      for _, arg in ipairs({...}) do
-        if utils["idempotent-expr?"](arg) then
-          table.insert(args, arg)
-        else
-          local name = gensym("partial")
-          table.insert(bindings, name)
-          table.insert(bindings, arg)
-          table.insert(args, name)
-        end
-      end
-      local body = list(f, unpack(args))
-      table.insert(body, _VARARG)
-      if (nil == bindings[1]) then
-        return setmetatable({filename="src/fennel/macros.fnl", line=307, bytestart=11654, sym('fn', nil, {quoted=true, filename="src/fennel/macros.fnl", line=307}), setmetatable({_VARARG}, {filename="src/fennel/macros.fnl", line=307}), body}, getmetatable(list()))
-      else
-        return setmetatable({filename="src/fennel/macros.fnl", line=308, bytestart=11687, sym('let', nil, {quoted=true, filename="src/fennel/macros.fnl", line=308}), bindings, setmetatable({filename="src/fennel/macros.fnl", line=309, bytestart=11715, sym('fn', nil, {quoted=true, filename="src/fennel/macros.fnl", line=309}), setmetatable({_VARARG}, {filename="src/fennel/macros.fnl", line=309}), body}, getmetatable(list()))}, getmetatable(list()))
-      end
-    end
-    utils['fennel-module'].metadata:setall(partial_2a, "fnl/arglist", {"f", "..."}, "fnl/docstring", "Return a function with all arguments partially applied to f.")
-    local function pick_args_2a(n, f)
-      if (_G.io and _G.io.stderr) then
-        do end (_G.io.stderr):write("-- WARNING: pick-args is deprecated and will be removed in the future.\n")
-      end
-      local bindings = {}
-      for i = 1, n do
-        bindings[i] = gensym("pick")
-      end
-      return setmetatable({filename="src/fennel/macros.fnl", line=318, bytestart=12060, sym('fn', nil, {quoted=true, filename="src/fennel/macros.fnl", line=318}), bindings, setmetatable({filename="src/fennel/macros.fnl", line=318, bytestart=12074, f, unpack(bindings)}, getmetatable(list()))}, getmetatable(list()))
-    end
-    utils['fennel-module'].metadata:setall(pick_args_2a, "fnl/arglist", {"n", "f"}, "fnl/docstring", "Create a function of arity n that applies its arguments to f. Deprecated.")
-    local function lambda_2a(...)
-      local args = {...}
-      local args_len = #args
-      local has_internal_name_3f = _G["sym?"](args[1])
-      local arglist = nil
-      if has_internal_name_3f then
-        arglist = args[2]
-      else
-        arglist = args[1]
-      end
-      local metadata_position = nil
-      if has_internal_name_3f then
-        metadata_position = 3
-      else
-        metadata_position = 2
-      end
-      local _, check_position = get_function_metadata({"lambda", ...}, arglist, metadata_position)
-      local empty_body_3f = (args_len < check_position)
-      local function check_21(a)
-        if _G["table?"](a) then
-          for _0, a0 in pairs(a) do
-            check_21(a0)
-          end
-          return nil
-        else
-          local _38_
-          do
-            local as = tostring(a)
-            local as1 = as:sub(1, 1)
-            _38_ = not (("_" == as1) or ("?" == as1) or ("&" == as) or ("..." == as) or ("&as" == as))
-          end
-          if _38_ then
-            return table.insert(args, check_position, setmetatable({filename="src/fennel/macros.fnl", line=339, bytestart=13009, sym('when', nil, {quoted=true, filename="src/fennel/macros.fnl", line=339}), setmetatable({filename="src/fennel/macros.fnl", line=339, bytestart=13015, sym('=', nil, {quoted=true, filename="src/fennel/macros.fnl", line=339}), sym('nil', nil, {quoted=true, filename="src/fennel/macros.fnl", line=339}), a}, getmetatable(list())), setmetatable({filename="src/fennel/macros.fnl", line=340, bytestart=13053, sym('_G.error', nil, {quoted=true, filename="src/fennel/macros.fnl", line=340}), ("Missing argument %s on %s:%s"):format(tostring(a), (a.filename or "unknown"), (a.line or "?")), 2}, getmetatable(list()))}, getmetatable(list())))
-          end
-        end
-      end
-      utils['fennel-module'].metadata:setall(check_21, "fnl/arglist", {"a"})
-      assert(("table" == type(arglist)), "expected arg list")
-      for _0, a in ipairs(arglist) do
-        check_21(a)
-      end
-      if empty_body_3f then
-        table.insert(args, sym("nil"))
-      end
-      return setmetatable({filename="src/fennel/macros.fnl", line=348, bytestart=13453, sym('fn', nil, {quoted=true, filename="src/fennel/macros.fnl", line=348}), unpack(args)}, getmetatable(list()))
-    end
-    utils['fennel-module'].metadata:setall(lambda_2a, "fnl/arglist", {"..."}, "fnl/docstring", "Function literal with nil-checked arguments.\nLike `fn`, but will throw an exception if a declared argument is passed in as\nnil, unless that argument's name begins with a question mark.")
-    local function macro_2a(name, ...)
-      assert(_G["sym?"](name), "expected symbol for macro name")
-      local args = {...}
-      return setmetatable({filename="src/fennel/macros.fnl", line=354, bytestart=13605, sym('macros', nil, {quoted=true, filename="src/fennel/macros.fnl", line=354}), setmetatable({[tostring(name)]=setmetatable({filename="src/fennel/macros.fnl", line=354, bytestart=13631, sym('fn', nil, {quoted=true, filename="src/fennel/macros.fnl", line=354}), unpack(args)}, getmetatable(list()))}, {filename="src/fennel/macros.fnl", line=354})}, getmetatable(list()))
-    end
-    utils['fennel-module'].metadata:setall(macro_2a, "fnl/arglist", {"name", "..."}, "fnl/docstring", "Define a single macro.")
-    local function macrodebug_2a(form, return_3f)
-      local handle = nil
-      if return_3f then
-        handle = sym('do', nil, {quoted=true, filename="src/fennel/macros.fnl", line=359})
-      else
-        handle = sym('print', nil, {quoted=true, filename="src/fennel/macros.fnl", line=359})
-      end
-      return setmetatable({filename="src/fennel/macros.fnl", line=362, bytestart=14027, handle, view(macroexpand(form), {["detect-cycles?"] = false})}, getmetatable(list()))
-    end
-    utils['fennel-module'].metadata:setall(macrodebug_2a, "fnl/arglist", {"form", "return?"}, "fnl/docstring", "Print the resulting form after performing macroexpansion.\nWith a second argument, returns expanded form as a string instead of printing.")
-    local function import_macros_2a(binding1, module_name1, ...)
-      assert((binding1 and module_name1 and (0 == (select("#", ...) % 2))), "expected even number of binding/modulename pairs")
-      for i = 1, select("#", binding1, module_name1, ...), 2 do
-        local binding, modname = select(i, binding1, module_name1, ...)
-        local scope = _G["get-scope"]()
-        local expr = setmetatable({filename="src/fennel/macros.fnl", line=381, bytestart=15181, sym('import-macros', nil, {quoted=true, filename="src/fennel/macros.fnl", line=381}), modname}, getmetatable(list()))
-        local filename = nil
-        if _G["list?"](modname) then
-          filename = modname[1].filename
-        else
-          filename = "unknown"
-        end
-        local _ = nil
-        expr.filename = filename
-        _ = nil
-        local macros_2a = _SPECIALS["require-macros"](expr, scope, {}, binding)
-        if _G["sym?"](binding) then
-          scope.macros[binding[1]] = macros_2a
-        elseif _G["table?"](binding) then
-          for macro_name, _43_0 in pairs(binding) do
-            local _44_ = _43_0
-            local import_key = _44_[1]
-            assert(("function" == type(macros_2a[macro_name])), ("macro " .. macro_name .. " not found in module " .. tostring(modname)))
-            scope.macros[import_key] = macros_2a[macro_name]
-          end
-        end
-      end
-      return nil
-    end
-    utils['fennel-module'].metadata:setall(import_macros_2a, "fnl/arglist", {"binding1", "module-name1", "..."}, "fnl/docstring", "Bind a table of macros from each macro module according to a binding form.\nEach binding form can be either a symbol or a k/v destructuring table.\nExample:\n  (import-macros mymacros                 :my-macros    ; bind to symbol\n                 {:macro1 alias : macro2} :proj.macros) ; import by name")
-    local function assert_repl_2a(condition, ...)
-      do local _ = {["fnl/arglist"] = {condition, _G["?message"], ...}} end
-      local function add_locals(_46_0, locals)
-        local _47_ = _46_0
-        local parent = _47_["parent"]
-        local symmeta = _47_["symmeta"]
-        for name in pairs(symmeta) do
-          locals[name] = sym(name)
-        end
-        if parent then
-          return add_locals(parent, locals)
-        else
-          return locals
-        end
-      end
-      utils['fennel-module'].metadata:setall(add_locals, "fnl/arglist", {"#<table>", "locals"})
-      return setmetatable({filename="src/fennel/macros.fnl", line=406, bytestart=16400, sym('let', nil, {quoted=true, filename="src/fennel/macros.fnl", line=406}), setmetatable({sym('unpack_49_', nil, {filename="src/fennel/macros.fnl", line=406}), setmetatable({filename="src/fennel/macros.fnl", line=406, bytestart=16414, sym('or', nil, {quoted=true, filename="src/fennel/macros.fnl", line=406}), sym('table.unpack', nil, {quoted=true, filename="src/fennel/macros.fnl", line=406}), sym('_G.unpack', nil, {quoted=true, filename="src/fennel/macros.fnl", line=406})}, getmetatable(list())), sym('pack_51_', nil, {filename="src/fennel/macros.fnl", line=407}), setmetatable({filename="src/fennel/macros.fnl", line=407, bytestart=16457, sym('or', nil, {quoted=true, filename="src/fennel/macros.fnl", line=407}), sym('table.pack', nil, {quoted=true, filename="src/fennel/macros.fnl", line=407}), setmetatable({filename=nil, line=nil, bytestart=nil, sym('hashfn', nil, {quoted=true, filename=nil, line=nil}), setmetatable({filename="src/fennel/macros.fnl", line=407, bytestart=16473, sym('doto', nil, {quoted=true, filename="src/fennel/macros.fnl", line=407}), setmetatable({sym('$...', nil, {quoted=true, filename="src/fennel/macros.fnl", line=407})}, {filename="src/fennel/macros.fnl", line=407}), setmetatable({filename="src/fennel/macros.fnl", line=407, bytestart=16486, sym('tset', nil, {quoted=true, filename="src/fennel/macros.fnl", line=407}), "n", setmetatable({filename="src/fennel/macros.fnl", line=407, bytestart=16495, sym('select', nil, {quoted=true, filename="src/fennel/macros.fnl", line=407}), "#", sym('$...', nil, {quoted=true, filename="src/fennel/macros.fnl", line=407})}, getmetatable(list()))}, getmetatable(list()))}, getmetatable(list()))}, getmetatable(list()))}, getmetatable(list())), sym('vals_50_', nil, {filename="src/fennel/macros.fnl", line=410}), setmetatable({filename="src/fennel/macros.fnl", line=410, bytestart=16668, sym('pack_51_', nil, {filename="src/fennel/macros.fnl", line=410}), condition, ...}, getmetatable(list())), sym('condition_52_', nil, {filename="src/fennel/macros.fnl", line=411}), setmetatable({filename="src/fennel/macros.fnl", line=411, bytestart=16712, sym('.', nil, {quoted=true, filename="src/fennel/macros.fnl", line=411}), sym('vals_50_', nil, {filename="src/fennel/macros.fnl", line=411}), 1}, getmetatable(list())), sym('message_53_', nil, {filename="src/fennel/macros.fnl", line=412}), setmetatable({filename="src/fennel/macros.fnl", line=412, bytestart=16742, sym('or', nil, {quoted=true, filename="src/fennel/macros.fnl", line=412}), setmetatable({filename="src/fennel/macros.fnl", line=412, bytestart=16746, sym('.', nil, {quoted=true, filename="src/fennel/macros.fnl", line=412}), sym('vals_50_', nil, {filename="src/fennel/macros.fnl", line=412}), 2}, getmetatable(list())), "assertion failed, entering repl."}, getmetatable(list()))}, {filename="src/fennel/macros.fnl", line=406}), setmetatable({filename="src/fennel/macros.fnl", line=413, bytestart=16800, sym('if', nil, {quoted=true, filename="src/fennel/macros.fnl", line=413}), setmetatable({filename="src/fennel/macros.fnl", line=413, bytestart=16804, sym('not', nil, {quoted=true, filename="src/fennel/macros.fnl", line=413}), sym('condition_52_', nil, {filename="src/fennel/macros.fnl", line=413})}, getmetatable(list())), setmetatable({filename="src/fennel/macros.fnl", line=414, bytestart=16830, sym('let', nil, {quoted=true, filename="src/fennel/macros.fnl", line=414}), setmetatable({sym('opts_54_', nil, {filename="src/fennel/macros.fnl", line=414}), setmetatable({["assert-repl?"]=true}, {filename="src/fennel/macros.fnl", line=414}), sym('fennel_55_', nil, {filename="src/fennel/macros.fnl", line=415}), setmetatable({filename="src/fennel/macros.fnl", line=415, bytestart=16886, sym('require', nil, {quoted=true, filename="src/fennel/macros.fnl", line=415}), _G["fennel-module-name"]()}, getmetatable(list())), sym('locals_56_', nil, {filename="src/fennel/macros.fnl", line=416}), add_locals(_G["get-scope"](), {})}, {filename="src/fennel/macros.fnl", line=414}), setmetatable({filename="src/fennel/macros.fnl", line=417, bytestart=16982, sym('set', nil, {quoted=true, filename="src/fennel/macros.fnl", line=417}), sym('opts_54_.message', nil, {filename="src/fennel/macros.fnl", line=417}), setmetatable({filename="src/fennel/macros.fnl", line=417, bytestart=17001, sym('fennel_55_.traceback', nil, {filename="src/fennel/macros.fnl", line=417}), sym('message_53_', nil, {filename="src/fennel/macros.fnl", line=417})}, getmetatable(list()))}, getmetatable(list())), setmetatable({filename="src/fennel/macros.fnl", line=418, bytestart=17042, sym('each', nil, {quoted=true, filename="src/fennel/macros.fnl", line=418}), setmetatable({sym('k_57_', nil, {filename="src/fennel/macros.fnl", line=418}), sym('v_58_', nil, {filename="src/fennel/macros.fnl", line=418}), setmetatable({filename="src/fennel/macros.fnl", line=418, bytestart=17055, sym('pairs', nil, {quoted=true, filename="src/fennel/macros.fnl", line=418}), sym('_G', nil, {quoted=true, filename="src/fennel/macros.fnl", line=418})}, getmetatable(list()))}, {filename="src/fennel/macros.fnl", line=418}), setmetatable({filename="src/fennel/macros.fnl", line=419, bytestart=17080, sym('when', nil, {quoted=true, filename="src/fennel/macros.fnl", line=419}), setmetatable({filename="src/fennel/macros.fnl", line=419, bytestart=17086, sym('=', nil, {quoted=true, filename="src/fennel/macros.fnl", line=419}), sym('nil', nil, {quoted=true, filename="src/fennel/macros.fnl", line=419}), setmetatable({filename="src/fennel/macros.fnl", line=419, bytestart=17093, sym('.', nil, {quoted=true, filename="src/fennel/macros.fnl", line=419}), sym('locals_56_', nil, {filename="src/fennel/macros.fnl", line=419}), sym('k_57_', nil, {filename="src/fennel/macros.fnl", line=419})}, getmetatable(list()))}, getmetatable(list())), setmetatable({filename="src/fennel/macros.fnl", line=419, bytestart=17109, sym('tset', nil, {quoted=true, filename="src/fennel/macros.fnl", line=419}), sym('locals_56_', nil, {filename="src/fennel/macros.fnl", line=419}), sym('k_57_', nil, {filename="src/fennel/macros.fnl", line=419}), sym('v_58_', nil, {filename="src/fennel/macros.fnl", line=419})}, getmetatable(list()))}, getmetatable(list()))}, getmetatable(list())), setmetatable({filename="src/fennel/macros.fnl", line=420, bytestart=17143, sym('set', nil, {quoted=true, filename="src/fennel/macros.fnl", line=420}), sym('opts_54_.env', nil, {filename="src/fennel/macros.fnl", line=420}), sym('locals_56_', nil, {filename="src/fennel/macros.fnl", line=420})}, getmetatable(list())), setmetatable({filename="src/fennel/macros.fnl", line=421, bytestart=17178, sym('_G.assert', nil, {quoted=true, filename="src/fennel/macros.fnl", line=421}), setmetatable({filename="src/fennel/macros.fnl", line=421, bytestart=17189, sym('fennel_55_.repl', nil, {filename="src/fennel/macros.fnl", line=421}), sym('opts_54_', nil, {filename="src/fennel/macros.fnl", line=421})}, getmetatable(list()))}, getmetatable(list()))}, getmetatable(list())), setmetatable({filename="src/fennel/macros.fnl", line=422, bytestart=17221, sym('values', nil, {quoted=true, filename="src/fennel/macros.fnl", line=422}), setmetatable({filename="src/fennel/macros.fnl", line=422, bytestart=17229, sym('unpack_49_', nil, {filename="src/fennel/macros.fnl", line=422}), sym('vals_50_', nil, {filename="src/fennel/macros.fnl", line=422}), 1, sym('vals_50_.n', nil, {filename="src/fennel/macros.fnl", line=422})}, getmetatable(list()))}, getmetatable(list()))}, getmetatable(list()))}, getmetatable(list()))
-    end
-    utils['fennel-module'].metadata:setall(assert_repl_2a, "fnl/arglist", {"condition", "..."}, "fnl/docstring", "Enter into a debug REPL  and print the message when condition is false/nil.\nWorks as a drop-in replacement for Lua's `assert`.\nREPL `,return` command returns values to assert in place to continue execution.")
-    return {["->"] = __3e_2a, ["->>"] = __3e_3e_2a, ["-?>"] = __3f_3e_2a, ["-?>>"] = __3f_3e_3e_2a, ["?."] = _3fdot, ["\206\187"] = lambda_2a, ["assert-repl"] = assert_repl_2a, ["import-macros"] = import_macros_2a, ["pick-args"] = pick_args_2a, ["with-open"] = with_open_2a, accumulate = accumulate_2a, collect = collect_2a, doto = doto_2a, faccumulate = faccumulate_2a, fcollect = fcollect_2a, icollect = icollect_2a, lambda = lambda_2a, macro = macro_2a, macrodebug = macrodebug_2a, partial = partial_2a, when = when_2a}
-    ]===], env)
-    load_macros([===[local utils = ...
-    local function with(opts, k)
-      local _1_0 = utils.copy(opts)
-      _1_0[k] = true
-      return _1_0
-    end
-    utils['fennel-module'].metadata:setall(with, "fnl/arglist", {"opts", "k"})
-    local function without(opts, k)
-      local _2_0 = utils.copy(opts)
-      _2_0[k] = nil
-      return _2_0
-    end
-    utils['fennel-module'].metadata:setall(without, "fnl/arglist", {"opts", "k"})
-    local function case_values(vals, pattern, pins, case_pattern, opts)
-      local condition = setmetatable({filename="src/fennel/match.fnl", line=16, bytestart=372, sym('and', nil, {quoted=true, filename="src/fennel/match.fnl", line=16})}, getmetatable(list()))
-      local bindings = {}
-      for i, pat in ipairs(pattern) do
-        local subcondition, subbindings = case_pattern({vals[i]}, pat, pins, without(opts, "multival?"))
+        assert((nil == pattern[(k + 2)]), "expected & rest argument before last parameter")
+        table.insert(bindings, rest_pat)
+        table.insert(bindings, {rest_val})
+      elseif _G["sym?"](k, "&as") then
+        table.insert(bindings, pat)
+        table.insert(bindings, val)
+      elseif (("number" == type(k)) and _G["sym?"](pat, "&as")) then
+        assert((nil == pattern[(k + 2)]), "expected &as argument before last parameter")
+        table.insert(bindings, pattern[(k + 1)])
+        table.insert(bindings, val)
+      elseif (("number" ~= type(k)) or (not _G["sym?"](pattern[(k - 1)], "&as") and not _G["sym?"](pattern[(k - 1)], "&"))) then
+        local subval = setmetatable({filename="src/fennel/match.fnl", line=54, bytestart=2238, sym('.', nil, {quoted=true, filename="src/fennel/match.fnl", line=54}), val, k}, getmetatable(list()))
+        local subcondition, subbindings = case_pattern({subval}, pat, pins, without(opts, "multival?"))
         table.insert(condition, subcondition)
         local tbl_17_ = bindings
         local i_18_ = #tbl_17_
@@ -6842,103 +6671,31 @@ package.preload["fennel"] = package.preload["fennel"] or function(...)
           end
         end
       end
-      return condition, bindings
     end
-    utils['fennel-module'].metadata:setall(case_values, "fnl/arglist", {"vals", "pattern", "pins", "case-pattern", "opts"})
-    local function case_table(val, pattern, pins, case_pattern, opts, _3ftop)
-      local condition = nil
-      if ("table" == _3ftop) then
-        condition = setmetatable({filename="src/fennel/match.fnl", line=26, bytestart=833, sym('and', nil, {quoted=true, filename="src/fennel/match.fnl", line=26})}, getmetatable(list()))
+    return condition, bindings
+  end
+  utils['fennel-module'].metadata:setall(case_table, "fnl/arglist", {"val", "pattern", "pins", "case-pattern", "opts", "?top"})
+  local function case_guard(vals, condition, guards, pins, case_pattern, opts)
+    if guards[1] then
+      local pcondition, bindings = case_pattern(vals, condition, pins, opts)
+      local condition0 = setmetatable({filename="src/fennel/match.fnl", line=65, bytestart=2798, sym('and', nil, {quoted=true, filename="src/fennel/match.fnl", line=65}), unpack(guards)}, getmetatable(list()))
+      return setmetatable({filename="src/fennel/match.fnl", line=66, bytestart=2838, sym('and', nil, {quoted=true, filename="src/fennel/match.fnl", line=66}), pcondition, setmetatable({filename="src/fennel/match.fnl", line=67, bytestart=2876, sym('let', nil, {quoted=true, filename="src/fennel/match.fnl", line=67}), bindings, condition0}, getmetatable(list()))}, getmetatable(list())), bindings
+    else
+      return case_pattern(vals, condition, pins, opts)
+    end
+  end
+  utils['fennel-module'].metadata:setall(case_guard, "fnl/arglist", {"vals", "condition", "guards", "pins", "case-pattern", "opts"})
+  local function bound_symbols_in_pattern(pattern)
+    if _G["list?"](pattern) then
+      if (_G["sym?"](pattern[1], "where") or _G["sym?"](pattern[1], "=")) then
+        return bound_symbols_in_pattern(pattern[2])
+      elseif _G["sym?"](pattern[2], "?") then
+        return bound_symbols_in_pattern(pattern[1])
       else
-        condition = setmetatable({filename="src/fennel/match.fnl", line=26, bytestart=840, sym('and', nil, {quoted=true, filename="src/fennel/match.fnl", line=26}), setmetatable({filename="src/fennel/match.fnl", line=26, bytestart=845, sym('=', nil, {quoted=true, filename="src/fennel/match.fnl", line=26}), setmetatable({filename="src/fennel/match.fnl", line=26, bytestart=848, sym('_G.type', nil, {quoted=true, filename="src/fennel/match.fnl", line=26}), val}, getmetatable(list())), "table"}, getmetatable(list()))}, getmetatable(list()))
-      end
-      local bindings = {}
-      for k, pat in pairs(pattern) do
-        if _G["sym?"](pat, "&") then
-          local rest_pat = pattern[(k + 1)]
-          local rest_val = setmetatable({filename="src/fennel/match.fnl", line=31, bytestart=1023, sym('select', nil, {quoted=true, filename="src/fennel/match.fnl", line=31}), k, setmetatable({filename="src/fennel/match.fnl", line=31, bytestart=1034, setmetatable({filename="src/fennel/match.fnl", line=31, bytestart=1035, sym('or', nil, {quoted=true, filename="src/fennel/match.fnl", line=31}), sym('table.unpack', nil, {quoted=true, filename="src/fennel/match.fnl", line=31}), sym('_G.unpack', nil, {quoted=true, filename="src/fennel/match.fnl", line=31})}, getmetatable(list())), val}, getmetatable(list()))}, getmetatable(list()))
-          local subcondition = case_table(setmetatable({filename="src/fennel/match.fnl", line=32, bytestart=1112, sym('pick-values', nil, {quoted=true, filename="src/fennel/match.fnl", line=32}), 1, rest_val}, getmetatable(list())), rest_pat, pins, case_pattern, without(opts, "multival?"))
-          if not _G["sym?"](rest_pat) then
-            table.insert(condition, subcondition)
-          end
-          assert((nil == pattern[(k + 2)]), "expected & rest argument before last parameter")
-          table.insert(bindings, rest_pat)
-          table.insert(bindings, {rest_val})
-        elseif _G["sym?"](k, "&as") then
-          table.insert(bindings, pat)
-          table.insert(bindings, val)
-        elseif (("number" == type(k)) and _G["sym?"](pat, "&as")) then
-          assert((nil == pattern[(k + 2)]), "expected &as argument before last parameter")
-          table.insert(bindings, pattern[(k + 1)])
-          table.insert(bindings, val)
-        elseif (("number" ~= type(k)) or (not _G["sym?"](pattern[(k - 1)], "&as") and not _G["sym?"](pattern[(k - 1)], "&"))) then
-          local subval = setmetatable({filename="src/fennel/match.fnl", line=54, bytestart=2238, sym('.', nil, {quoted=true, filename="src/fennel/match.fnl", line=54}), val, k}, getmetatable(list()))
-          local subcondition, subbindings = case_pattern({subval}, pat, pins, without(opts, "multival?"))
-          table.insert(condition, subcondition)
-          local tbl_17_ = bindings
-          local i_18_ = #tbl_17_
-          for _, b in ipairs(subbindings) do
-            local val_19_ = b
-            if (nil ~= val_19_) then
-              i_18_ = (i_18_ + 1)
-              tbl_17_[i_18_] = val_19_
-            end
-          end
-        end
-      end
-      return condition, bindings
-    end
-    utils['fennel-module'].metadata:setall(case_table, "fnl/arglist", {"val", "pattern", "pins", "case-pattern", "opts", "?top"})
-    local function case_guard(vals, condition, guards, pins, case_pattern, opts)
-      if guards[1] then
-        local pcondition, bindings = case_pattern(vals, condition, pins, opts)
-        local condition0 = setmetatable({filename="src/fennel/match.fnl", line=65, bytestart=2798, sym('and', nil, {quoted=true, filename="src/fennel/match.fnl", line=65}), unpack(guards)}, getmetatable(list()))
-        return setmetatable({filename="src/fennel/match.fnl", line=66, bytestart=2838, sym('and', nil, {quoted=true, filename="src/fennel/match.fnl", line=66}), pcondition, setmetatable({filename="src/fennel/match.fnl", line=67, bytestart=2876, sym('let', nil, {quoted=true, filename="src/fennel/match.fnl", line=67}), bindings, condition0}, getmetatable(list()))}, getmetatable(list())), bindings
-      else
-        return case_pattern(vals, condition, pins, opts)
-      end
-    end
-    utils['fennel-module'].metadata:setall(case_guard, "fnl/arglist", {"vals", "condition", "guards", "pins", "case-pattern", "opts"})
-    local function bound_symbols_in_pattern(pattern)
-      if _G["list?"](pattern) then
-        if (_G["sym?"](pattern[1], "where") or _G["sym?"](pattern[1], "=")) then
-          return bound_symbols_in_pattern(pattern[2])
-        elseif _G["sym?"](pattern[2], "?") then
-          return bound_symbols_in_pattern(pattern[1])
-        else
-          local result = {}
-          for _, child_pattern in ipairs(pattern) do
-            local tbl_14_ = result
-            for name, symbol in pairs(bound_symbols_in_pattern(child_pattern)) do
-              local k_15_, v_16_ = name, symbol
-              if ((k_15_ ~= nil) and (v_16_ ~= nil)) then
-                tbl_14_[k_15_] = v_16_
-              end
-            end
-          end
-          return result
-        end
-      elseif _G["sym?"](pattern) then
-        local symname = tostring(pattern)
-        if ((symname ~= "or") and (symname ~= "nil") and not symname:find("^&")) then
-          return {[symname] = pattern}
-        else
-          return {}
-        end
-      elseif (type(pattern) == "table") then
         local result = {}
-        for key_pattern, value_pattern in pairs(pattern) do
-          do
-            local tbl_14_ = result
-            for name, symbol in pairs(bound_symbols_in_pattern(key_pattern)) do
-              local k_15_, v_16_ = name, symbol
-              if ((k_15_ ~= nil) and (v_16_ ~= nil)) then
-                tbl_14_[k_15_] = v_16_
-              end
-            end
-          end
+        for _, child_pattern in ipairs(pattern) do
           local tbl_14_ = result
-          for name, symbol in pairs(bound_symbols_in_pattern(value_pattern)) do
+          for name, symbol in pairs(bound_symbols_in_pattern(child_pattern)) do
             local k_15_, v_16_ = name, symbol
             if ((k_15_ ~= nil) and (v_16_ ~= nil)) then
               tbl_14_[k_15_] = v_16_
@@ -6946,651 +6703,359 @@ package.preload["fennel"] = package.preload["fennel"] or function(...)
           end
         end
         return result
+      end
+    elseif _G["sym?"](pattern) then
+      local symname = tostring(pattern)
+      if ((symname ~= "or") and (symname ~= "nil") and not symname:find("^&")) then
+        return {[symname] = pattern}
       else
         return {}
       end
-    end
-    utils['fennel-module'].metadata:setall(bound_symbols_in_pattern, "fnl/arglist", {"pattern"}, "fnl/docstring", "gives the set of symbols pattern will bind")
-    local function bound_symbols_in_every_pattern(pattern_list, infer_pin_3f)
-      local _3fsymbols = nil
-      do
-        local _3fsymbols0 = nil
-        for _, pattern in ipairs(pattern_list) do
-          local in_pattern = bound_symbols_in_pattern(pattern)
-          if _3fsymbols0 then
-            for name in pairs(_3fsymbols0) do
-              if not in_pattern[name] then
-                _3fsymbols0[name] = nil
-              end
-            end
-            _3fsymbols0 = _3fsymbols0
-          else
-            _3fsymbols0 = in_pattern
-          end
-        end
-        _3fsymbols = _3fsymbols0
-      end
-      local tbl_17_ = {}
-      local i_18_ = #tbl_17_
-      for _, symbol in pairs((_3fsymbols or {})) do
-        local val_19_ = nil
-        if not (infer_pin_3f and _G["in-scope?"](symbol)) then
-          val_19_ = symbol
-        else
-        val_19_ = nil
-        end
-        if (nil ~= val_19_) then
-          i_18_ = (i_18_ + 1)
-          tbl_17_[i_18_] = val_19_
-        end
-      end
-      return tbl_17_
-    end
-    utils['fennel-module'].metadata:setall(bound_symbols_in_every_pattern, "fnl/arglist", {"pattern-list", "infer-pin?"}, "fnl/docstring", "gives a list of symbols that are bound by every pattern in the list")
-    local function case_or(vals, pattern, guards, pins, case_pattern, opts)
-      local pattern0 = {unpack(pattern, 2)}
-      local bindings = bound_symbols_in_every_pattern(pattern0, opts["infer-pin?"])
-      if (nil == bindings[1]) then
-        local condition = nil
+    elseif (type(pattern) == "table") then
+      local result = {}
+      for key_pattern, value_pattern in pairs(pattern) do
         do
-          local tbl_17_ = setmetatable({filename="src/fennel/match.fnl", line=122, bytestart=5212, sym('or', nil, {quoted=true, filename="src/fennel/match.fnl", line=122})}, getmetatable(list()))
-          local i_18_ = #tbl_17_
-          for _, subpattern in ipairs(pattern0) do
-            local val_19_ = case_pattern(vals, subpattern, pins, opts)
-            if (nil ~= val_19_) then
-              i_18_ = (i_18_ + 1)
-              tbl_17_[i_18_] = val_19_
+          local tbl_14_ = result
+          for name, symbol in pairs(bound_symbols_in_pattern(key_pattern)) do
+            local k_15_, v_16_ = name, symbol
+            if ((k_15_ ~= nil) and (v_16_ ~= nil)) then
+              tbl_14_[k_15_] = v_16_
             end
           end
-          condition = tbl_17_
         end
-        local _20_
-        if guards[1] then
-          _20_ = setmetatable({filename="src/fennel/match.fnl", line=125, bytestart=5345, sym('and', nil, {quoted=true, filename="src/fennel/match.fnl", line=125}), condition, unpack(guards)}, getmetatable(list()))
+        local tbl_14_ = result
+        for name, symbol in pairs(bound_symbols_in_pattern(value_pattern)) do
+          local k_15_, v_16_ = name, symbol
+          if ((k_15_ ~= nil) and (v_16_ ~= nil)) then
+            tbl_14_[k_15_] = v_16_
+          end
+        end
+      end
+      return result
+    else
+      return {}
+    end
+  end
+  utils['fennel-module'].metadata:setall(bound_symbols_in_pattern, "fnl/arglist", {"pattern"}, "fnl/docstring", "gives the set of symbols pattern will bind")
+  local function bound_symbols_in_every_pattern(pattern_list, infer_pin_3f)
+    local _3fsymbols = nil
+    do
+      local _3fsymbols0 = nil
+      for _, pattern in ipairs(pattern_list) do
+        local in_pattern = bound_symbols_in_pattern(pattern)
+        if _3fsymbols0 then
+          for name in pairs(_3fsymbols0) do
+            if not in_pattern[name] then
+              _3fsymbols0[name] = nil
+            end
+          end
+          _3fsymbols0 = _3fsymbols0
         else
-          _20_ = condition
+          _3fsymbols0 = in_pattern
         end
-        return _20_, {}
+      end
+      _3fsymbols = _3fsymbols0
+    end
+    local tbl_17_ = {}
+    local i_18_ = #tbl_17_
+    for _, symbol in pairs((_3fsymbols or {})) do
+      local val_19_ = nil
+      if not (infer_pin_3f and _G["in-scope?"](symbol)) then
+        val_19_ = symbol
       else
-        local matched_3f = gensym("matched?")
-        local bindings_mangled = nil
-        do
-          local tbl_17_ = {}
-          local i_18_ = #tbl_17_
-          for _, binding in ipairs(bindings) do
-            local val_19_ = gensym(tostring(binding))
-            if (nil ~= val_19_) then
-              i_18_ = (i_18_ + 1)
-              tbl_17_[i_18_] = val_19_
-            end
-          end
-          bindings_mangled = tbl_17_
-        end
-        local pre_bindings = setmetatable({filename="src/fennel/match.fnl", line=132, bytestart=5720, sym('if', nil, {quoted=true, filename="src/fennel/match.fnl", line=132})}, getmetatable(list()))
-        for _, subpattern in ipairs(pattern0) do
-          local subcondition, subbindings = case_guard(vals, subpattern, guards, {}, case_pattern, opts)
-          table.insert(pre_bindings, subcondition)
-          table.insert(pre_bindings, setmetatable({filename="src/fennel/match.fnl", line=136, bytestart=5966, sym('let', nil, {quoted=true, filename="src/fennel/match.fnl", line=136}), subbindings, setmetatable({filename="src/fennel/match.fnl", line=137, bytestart=6026, sym('values', nil, {quoted=true, filename="src/fennel/match.fnl", line=137}), true, unpack(bindings)}, getmetatable(list()))}, getmetatable(list())))
-        end
-        return matched_3f, {setmetatable({filename="src/fennel/match.fnl", line=139, bytestart=6106, unpack(bindings)}, getmetatable(list())), setmetatable({filename="src/fennel/match.fnl", line=139, bytestart=6128, sym('values', nil, {quoted=true, filename="src/fennel/match.fnl", line=139}), unpack(bindings_mangled)}, getmetatable(list()))}, {setmetatable({filename="src/fennel/match.fnl", line=140, bytestart=6183, matched_3f, unpack(bindings_mangled)}, getmetatable(list())), pre_bindings}
+      val_19_ = nil
+      end
+      if (nil ~= val_19_) then
+        i_18_ = (i_18_ + 1)
+        tbl_17_[i_18_] = val_19_
       end
     end
-    utils['fennel-module'].metadata:setall(case_or, "fnl/arglist", {"vals", "pattern", "guards", "pins", "case-pattern", "opts"})
-    local function case_pattern(vals, pattern, pins, opts, _3ftop)
-      local _24_ = vals
-      local val = _24_[1]
-      if (_G["sym?"](pattern) and (_G["sym?"](pattern, "nil") or (opts["infer-pin?"] and _G["in-scope?"](pattern) and not _G["sym?"](pattern, "_")) or (opts["infer-pin?"] and _G["multi-sym?"](pattern) and _G["in-scope?"](_G["multi-sym?"](pattern)[1])))) then
-        return setmetatable({filename="src/fennel/match.fnl", line=174, bytestart=8070, sym('=', nil, {quoted=true, filename="src/fennel/match.fnl", line=174}), val, pattern}, getmetatable(list())), {}
-      elseif (_G["sym?"](pattern) and pins[tostring(pattern)]) then
-        return setmetatable({filename="src/fennel/match.fnl", line=177, bytestart=8208, sym('=', nil, {quoted=true, filename="src/fennel/match.fnl", line=177}), pins[tostring(pattern)], val}, getmetatable(list())), {}
-      elseif _G["sym?"](pattern) then
-        local wildcard_3f = tostring(pattern):find("^_")
-        if not wildcard_3f then
-          pins[tostring(pattern)] = val
-        end
-        local _26_
-        if (wildcard_3f or string.find(tostring(pattern), "^?")) then
-          _26_ = true
-        else
-          _26_ = setmetatable({filename="src/fennel/match.fnl", line=183, bytestart=8531, sym('not=', nil, {quoted=true, filename="src/fennel/match.fnl", line=183}), sym("nil"), val}, getmetatable(list()))
-        end
-        return _26_, {pattern, val}
-      elseif (_G["list?"](pattern) and _G["sym?"](pattern[1], "=") and _G["sym?"](pattern[2])) then
-        local bind = pattern[2]
-        _G["assert-compile"]((2 == #pattern), "(=) should take only one argument", pattern)
-        _G["assert-compile"](not opts["infer-pin?"], "(=) cannot be used inside of match", pattern)
-        _G["assert-compile"](opts["in-where?"], "(=) must be used in (where) patterns", pattern)
-        _G["assert-compile"]((_G["sym?"](bind) and not _G["sym?"](bind, "nil")), "= has to bind to a symbol", bind)
-        return setmetatable({filename="src/fennel/match.fnl", line=194, bytestart=9165, sym('=', nil, {quoted=true, filename="src/fennel/match.fnl", line=194}), val, bind}, getmetatable(list())), {}
-      elseif (_G["list?"](pattern) and _G["sym?"](pattern[1], "where") and _G["list?"](pattern[2]) and _G["sym?"](pattern[2][1], "or")) then
-        _G["assert-compile"](_3ftop, "can't nest (where) pattern", pattern)
-        return case_or(vals, pattern[2], {unpack(pattern, 3)}, pins, case_pattern, with(opts, "in-where?"))
-      elseif (_G["list?"](pattern) and _G["sym?"](pattern[1], "where")) then
-        _G["assert-compile"](_3ftop, "can't nest (where) pattern", pattern)
-        return case_guard(vals, pattern[2], {unpack(pattern, 3)}, pins, case_pattern, with(opts, "in-where?"))
-      elseif (_G["list?"](pattern) and _G["sym?"](pattern[1], "or")) then
-        _G["assert-compile"](_3ftop, "can't nest (or) pattern", pattern)
-        _G["assert-compile"](false, "(or) must be used in (where) patterns", pattern)
-        return case_or(vals, pattern, {}, pins, case_pattern, opts)
-      elseif (_G["list?"](pattern) and _G["sym?"](pattern[2], "?")) then
-        _G["assert-compile"](opts["legacy-guard-allowed?"], "legacy guard clause not supported in case", pattern)
-        return case_guard(vals, pattern[1], {unpack(pattern, 3)}, pins, case_pattern, opts)
-      elseif _G["list?"](pattern) then
-        _G["assert-compile"](opts["multival?"], "can't nest multi-value destructuring", pattern)
-        return case_values(vals, pattern, pins, case_pattern, opts)
-      elseif (type(pattern) == "table") then
-        return case_table(val, pattern, pins, case_pattern, opts, _3ftop)
-      else
-        return setmetatable({filename="src/fennel/match.fnl", line=226, bytestart=10854, sym('=', nil, {quoted=true, filename="src/fennel/match.fnl", line=226}), val, pattern}, getmetatable(list())), {}
-      end
-    end
-    utils['fennel-module'].metadata:setall(case_pattern, "fnl/arglist", {"vals", "pattern", "pins", "opts", "?top"}, "fnl/docstring", "Take the AST of values and a single pattern and returns a condition\nto determine if it matches as well as a list of bindings to\nintroduce for the duration of the body if it does match.")
-    local function add_pre_bindings(out, pre_bindings)
-      if pre_bindings then
-        local tail = setmetatable({filename="src/fennel/match.fnl", line=235, bytestart=11252, sym('if', nil, {quoted=true, filename="src/fennel/match.fnl", line=235})}, getmetatable(list()))
-        table.insert(out, true)
-        table.insert(out, setmetatable({filename="src/fennel/match.fnl", line=237, bytestart=11317, sym('let', nil, {quoted=true, filename="src/fennel/match.fnl", line=237}), pre_bindings, tail}, getmetatable(list())))
-        return tail
-      else
-        return out
-      end
-    end
-    utils['fennel-module'].metadata:setall(add_pre_bindings, "fnl/arglist", {"out", "pre-bindings"}, "fnl/docstring", "Decide when to switch from the current `if` AST to a new one")
-    local function case_condition(vals, clauses, match_3f, top_table_3f)
-      local root = setmetatable({filename="src/fennel/match.fnl", line=246, bytestart=11658, sym('if', nil, {quoted=true, filename="src/fennel/match.fnl", line=246})}, getmetatable(list()))
+    return tbl_17_
+  end
+  utils['fennel-module'].metadata:setall(bound_symbols_in_every_pattern, "fnl/arglist", {"pattern-list", "infer-pin?"}, "fnl/docstring", "gives a list of symbols that are bound by every pattern in the list")
+  local function case_or(vals, pattern, guards, pins, case_pattern, opts)
+    local pattern0 = {unpack(pattern, 2)}
+    local bindings = bound_symbols_in_every_pattern(pattern0, opts["infer-pin?"])
+    if (nil == bindings[1]) then
+      local condition = nil
       do
-        local out = root
-        for i = 1, #clauses, 2 do
-          local pattern = clauses[i]
-          local body = clauses[(i + 1)]
-          local condition, bindings, pre_bindings = nil, nil, nil
-          local function _30_()
-            if top_table_3f then
-              return "table"
-            else
-              return true
-            end
-          end
-          condition, bindings, pre_bindings = case_pattern(vals, pattern, {}, {["infer-pin?"] = match_3f, ["legacy-guard-allowed?"] = match_3f, ["multival?"] = true}, _30_())
-          local out0 = add_pre_bindings(out, pre_bindings)
-          table.insert(out0, condition)
-          table.insert(out0, setmetatable({filename="src/fennel/match.fnl", line=259, bytestart=12387, sym('let', nil, {quoted=true, filename="src/fennel/match.fnl", line=259}), bindings, body}, getmetatable(list())))
-          out = out0
-        end
-      end
-      return root
-    end
-    utils['fennel-module'].metadata:setall(case_condition, "fnl/arglist", {"vals", "clauses", "match?", "top-table?"}, "fnl/docstring", "Construct the actual `if` AST for the given match values and clauses.")
-    local function count_case_multival(pattern)
-      if (_G["list?"](pattern) and _G["sym?"](pattern[2], "?")) then
-        return count_case_multival(pattern[1])
-      elseif (_G["list?"](pattern) and _G["sym?"](pattern[1], "where")) then
-        return count_case_multival(pattern[2])
-      elseif (_G["list?"](pattern) and _G["sym?"](pattern[1], "or")) then
-        local longest = 0
-        for _, child_pattern in ipairs(pattern) do
-          longest = math.max(longest, count_case_multival(child_pattern))
-        end
-        return longest
-      elseif _G["list?"](pattern) then
-        return #pattern
-      else
-        return 1
-      end
-    end
-    utils['fennel-module'].metadata:setall(count_case_multival, "fnl/arglist", {"pattern"}, "fnl/docstring", "Identify the amount of multival values that a pattern requires.")
-    local function case_count_syms(clauses)
-      local patterns = nil
-      do
-        local tbl_17_ = {}
+        local tbl_17_ = setmetatable({filename="src/fennel/match.fnl", line=122, bytestart=5212, sym('or', nil, {quoted=true, filename="src/fennel/match.fnl", line=122})}, getmetatable(list()))
         local i_18_ = #tbl_17_
-        for i = 1, #clauses, 2 do
-          local val_19_ = clauses[i]
+        for _, subpattern in ipairs(pattern0) do
+          local val_19_ = case_pattern(vals, subpattern, pins, opts)
           if (nil ~= val_19_) then
             i_18_ = (i_18_ + 1)
             tbl_17_[i_18_] = val_19_
           end
         end
-        patterns = tbl_17_
+        condition = tbl_17_
       end
+      local _20_
+      if guards[1] then
+        _20_ = setmetatable({filename="src/fennel/match.fnl", line=125, bytestart=5345, sym('and', nil, {quoted=true, filename="src/fennel/match.fnl", line=125}), condition, unpack(guards)}, getmetatable(list()))
+      else
+        _20_ = condition
+      end
+      return _20_, {}
+    else
+      local matched_3f = gensym("matched?")
+      local bindings_mangled = nil
+      do
+        local tbl_17_ = {}
+        local i_18_ = #tbl_17_
+        for _, binding in ipairs(bindings) do
+          local val_19_ = gensym(tostring(binding))
+          if (nil ~= val_19_) then
+            i_18_ = (i_18_ + 1)
+            tbl_17_[i_18_] = val_19_
+          end
+        end
+        bindings_mangled = tbl_17_
+      end
+      local pre_bindings = setmetatable({filename="src/fennel/match.fnl", line=132, bytestart=5720, sym('if', nil, {quoted=true, filename="src/fennel/match.fnl", line=132})}, getmetatable(list()))
+      for _, subpattern in ipairs(pattern0) do
+        local subcondition, subbindings = case_guard(vals, subpattern, guards, {}, case_pattern, opts)
+        table.insert(pre_bindings, subcondition)
+        table.insert(pre_bindings, setmetatable({filename="src/fennel/match.fnl", line=136, bytestart=5966, sym('let', nil, {quoted=true, filename="src/fennel/match.fnl", line=136}), subbindings, setmetatable({filename="src/fennel/match.fnl", line=137, bytestart=6026, sym('values', nil, {quoted=true, filename="src/fennel/match.fnl", line=137}), true, unpack(bindings)}, getmetatable(list()))}, getmetatable(list())))
+      end
+      return matched_3f, {setmetatable({filename="src/fennel/match.fnl", line=139, bytestart=6106, unpack(bindings)}, getmetatable(list())), setmetatable({filename="src/fennel/match.fnl", line=139, bytestart=6128, sym('values', nil, {quoted=true, filename="src/fennel/match.fnl", line=139}), unpack(bindings_mangled)}, getmetatable(list()))}, {setmetatable({filename="src/fennel/match.fnl", line=140, bytestart=6183, matched_3f, unpack(bindings_mangled)}, getmetatable(list())), pre_bindings}
+    end
+  end
+  utils['fennel-module'].metadata:setall(case_or, "fnl/arglist", {"vals", "pattern", "guards", "pins", "case-pattern", "opts"})
+  local function case_pattern(vals, pattern, pins, opts, _3ftop)
+    local _24_ = vals
+    local val = _24_[1]
+    if (_G["sym?"](pattern) and (_G["sym?"](pattern, "nil") or (opts["infer-pin?"] and _G["in-scope?"](pattern) and not _G["sym?"](pattern, "_")) or (opts["infer-pin?"] and _G["multi-sym?"](pattern) and _G["in-scope?"](_G["multi-sym?"](pattern)[1])))) then
+      return setmetatable({filename="src/fennel/match.fnl", line=174, bytestart=8070, sym('=', nil, {quoted=true, filename="src/fennel/match.fnl", line=174}), val, pattern}, getmetatable(list())), {}
+    elseif (_G["sym?"](pattern) and pins[tostring(pattern)]) then
+      return setmetatable({filename="src/fennel/match.fnl", line=177, bytestart=8208, sym('=', nil, {quoted=true, filename="src/fennel/match.fnl", line=177}), pins[tostring(pattern)], val}, getmetatable(list())), {}
+    elseif _G["sym?"](pattern) then
+      local wildcard_3f = tostring(pattern):find("^_")
+      if not wildcard_3f then
+        pins[tostring(pattern)] = val
+      end
+      local _26_
+      if (wildcard_3f or string.find(tostring(pattern), "^?")) then
+        _26_ = true
+      else
+        _26_ = setmetatable({filename="src/fennel/match.fnl", line=183, bytestart=8531, sym('not=', nil, {quoted=true, filename="src/fennel/match.fnl", line=183}), sym("nil"), val}, getmetatable(list()))
+      end
+      return _26_, {pattern, val}
+    elseif (_G["list?"](pattern) and _G["sym?"](pattern[1], "=") and _G["sym?"](pattern[2])) then
+      local bind = pattern[2]
+      _G["assert-compile"]((2 == #pattern), "(=) should take only one argument", pattern)
+      _G["assert-compile"](not opts["infer-pin?"], "(=) cannot be used inside of match", pattern)
+      _G["assert-compile"](opts["in-where?"], "(=) must be used in (where) patterns", pattern)
+      _G["assert-compile"]((_G["sym?"](bind) and not _G["sym?"](bind, "nil")), "= has to bind to a symbol", bind)
+      return setmetatable({filename="src/fennel/match.fnl", line=194, bytestart=9165, sym('=', nil, {quoted=true, filename="src/fennel/match.fnl", line=194}), val, bind}, getmetatable(list())), {}
+    elseif (_G["list?"](pattern) and _G["sym?"](pattern[1], "where") and _G["list?"](pattern[2]) and _G["sym?"](pattern[2][1], "or")) then
+      _G["assert-compile"](_3ftop, "can't nest (where) pattern", pattern)
+      return case_or(vals, pattern[2], {unpack(pattern, 3)}, pins, case_pattern, with(opts, "in-where?"))
+    elseif (_G["list?"](pattern) and _G["sym?"](pattern[1], "where")) then
+      _G["assert-compile"](_3ftop, "can't nest (where) pattern", pattern)
+      return case_guard(vals, pattern[2], {unpack(pattern, 3)}, pins, case_pattern, with(opts, "in-where?"))
+    elseif (_G["list?"](pattern) and _G["sym?"](pattern[1], "or")) then
+      _G["assert-compile"](_3ftop, "can't nest (or) pattern", pattern)
+      _G["assert-compile"](false, "(or) must be used in (where) patterns", pattern)
+      return case_or(vals, pattern, {}, pins, case_pattern, opts)
+    elseif (_G["list?"](pattern) and _G["sym?"](pattern[2], "?")) then
+      _G["assert-compile"](opts["legacy-guard-allowed?"], "legacy guard clause not supported in case", pattern)
+      return case_guard(vals, pattern[1], {unpack(pattern, 3)}, pins, case_pattern, opts)
+    elseif _G["list?"](pattern) then
+      _G["assert-compile"](opts["multival?"], "can't nest multi-value destructuring", pattern)
+      return case_values(vals, pattern, pins, case_pattern, opts)
+    elseif (type(pattern) == "table") then
+      return case_table(val, pattern, pins, case_pattern, opts, _3ftop)
+    else
+      return setmetatable({filename="src/fennel/match.fnl", line=226, bytestart=10854, sym('=', nil, {quoted=true, filename="src/fennel/match.fnl", line=226}), val, pattern}, getmetatable(list())), {}
+    end
+  end
+  utils['fennel-module'].metadata:setall(case_pattern, "fnl/arglist", {"vals", "pattern", "pins", "opts", "?top"}, "fnl/docstring", "Take the AST of values and a single pattern and returns a condition\nto determine if it matches as well as a list of bindings to\nintroduce for the duration of the body if it does match.")
+  local function add_pre_bindings(out, pre_bindings)
+    if pre_bindings then
+      local tail = setmetatable({filename="src/fennel/match.fnl", line=235, bytestart=11252, sym('if', nil, {quoted=true, filename="src/fennel/match.fnl", line=235})}, getmetatable(list()))
+      table.insert(out, true)
+      table.insert(out, setmetatable({filename="src/fennel/match.fnl", line=237, bytestart=11317, sym('let', nil, {quoted=true, filename="src/fennel/match.fnl", line=237}), pre_bindings, tail}, getmetatable(list())))
+      return tail
+    else
+      return out
+    end
+  end
+  utils['fennel-module'].metadata:setall(add_pre_bindings, "fnl/arglist", {"out", "pre-bindings"}, "fnl/docstring", "Decide when to switch from the current `if` AST to a new one")
+  local function case_condition(vals, clauses, match_3f, top_table_3f)
+    local root = setmetatable({filename="src/fennel/match.fnl", line=246, bytestart=11658, sym('if', nil, {quoted=true, filename="src/fennel/match.fnl", line=246})}, getmetatable(list()))
+    do
+      local out = root
+      for i = 1, #clauses, 2 do
+        local pattern = clauses[i]
+        local body = clauses[(i + 1)]
+        local condition, bindings, pre_bindings = nil, nil, nil
+        local function _30_()
+          if top_table_3f then
+            return "table"
+          else
+            return true
+          end
+        end
+        condition, bindings, pre_bindings = case_pattern(vals, pattern, {}, {["infer-pin?"] = match_3f, ["legacy-guard-allowed?"] = match_3f, ["multival?"] = true}, _30_())
+        local out0 = add_pre_bindings(out, pre_bindings)
+        table.insert(out0, condition)
+        table.insert(out0, setmetatable({filename="src/fennel/match.fnl", line=259, bytestart=12387, sym('let', nil, {quoted=true, filename="src/fennel/match.fnl", line=259}), bindings, body}, getmetatable(list())))
+        out = out0
+      end
+    end
+    return root
+  end
+  utils['fennel-module'].metadata:setall(case_condition, "fnl/arglist", {"vals", "clauses", "match?", "top-table?"}, "fnl/docstring", "Construct the actual `if` AST for the given match values and clauses.")
+  local function count_case_multival(pattern)
+    if (_G["list?"](pattern) and _G["sym?"](pattern[2], "?")) then
+      return count_case_multival(pattern[1])
+    elseif (_G["list?"](pattern) and _G["sym?"](pattern[1], "where")) then
+      return count_case_multival(pattern[2])
+    elseif (_G["list?"](pattern) and _G["sym?"](pattern[1], "or")) then
       local longest = 0
-      for _, pattern in ipairs(patterns) do
-        longest = math.max(longest, count_case_multival(pattern))
+      for _, child_pattern in ipairs(pattern) do
+        longest = math.max(longest, count_case_multival(child_pattern))
       end
       return longest
+    elseif _G["list?"](pattern) then
+      return #pattern
+    else
+      return 1
     end
-    utils['fennel-module'].metadata:setall(case_count_syms, "fnl/arglist", {"clauses"}, "fnl/docstring", "Find the length of the largest multi-valued clause")
-    local function maybe_optimize_table(val, clauses)
-      local _33_
-      do
-        local all = _G["sequence?"](val)
-        for i = 1, #clauses, 2 do
-          if not all then break end
-          local function _34_()
-            local all2 = next(clauses[i])
-            for _, d in ipairs(clauses[i]) do
-              if not all2 then break end
-              all2 = (all2 and (not _G["sym?"](d) or not tostring(d):find("^&")))
-            end
-            return all2
-          end
-          all = (_G["sequence?"](clauses[i]) and _34_())
-        end
-        _33_ = all
-      end
-      if _33_ then
-        local function _35_()
-          local tbl_17_ = {}
-          local i_18_ = #tbl_17_
-          for i = 1, #clauses do
-            local val_19_ = nil
-            if (1 == (i % 2)) then
-              val_19_ = list(unpack(clauses[i]))
-            else
-              val_19_ = clauses[i]
-            end
-            if (nil ~= val_19_) then
-              i_18_ = (i_18_ + 1)
-              tbl_17_[i_18_] = val_19_
-            end
-          end
-          return tbl_17_
-        end
-        return setmetatable({filename="src/fennel/match.fnl", line=291, bytestart=13670, sym('values', nil, {quoted=true, filename="src/fennel/match.fnl", line=291}), unpack(val)}, getmetatable(list())), _35_()
-      else
-        return val, clauses
-      end
-    end
-    utils['fennel-module'].metadata:setall(maybe_optimize_table, "fnl/arglist", {"val", "clauses"})
-    local function case_impl(match_3f, init_val, ...)
-      assert((init_val ~= nil), "missing subject")
-      assert((0 == math.fmod(select("#", ...), 2)), "expected even number of pattern/body pairs")
-      assert((0 ~= select("#", ...)), "expected at least one pattern/body pair")
-      local val, clauses = maybe_optimize_table(init_val, {...})
-      local vals_count = case_count_syms(clauses)
-      if ((vals_count == 1) and not _G["varg?"](val) and utils["idempotent-expr?"](val)) then
-        return case_condition(list(val), clauses, match_3f, _G["table?"](init_val))
-      else
-        local vals = nil
-        do
-          local tbl_17_ = list()
-          local i_18_ = #tbl_17_
-          for _ = 1, vals_count do
-            local val_19_ = gensym("case")
-            if (nil ~= val_19_) then
-              i_18_ = (i_18_ + 1)
-              tbl_17_[i_18_] = val_19_
-            end
-          end
-          vals = tbl_17_
-        end
-        return list(sym('let', nil, {quoted=true, filename="src/fennel/match.fnl", line=312}), {vals, val}, case_condition(vals, clauses, match_3f, _G["table?"](init_val)))
-      end
-    end
-    utils['fennel-module'].metadata:setall(case_impl, "fnl/arglist", {"match?", "init-val", "..."}, "fnl/docstring", "The shared implementation of case and match.")
-    local function case_2a(val, ...)
-      return case_impl(false, val, ...)
-    end
-    utils['fennel-module'].metadata:setall(case_2a, "fnl/arglist", {"val", "..."}, "fnl/docstring", "Perform pattern matching on val. See reference for details.\n\nSyntax:\n\n(case data-expression\n  pattern body\n  (where pattern guards*) body\n  (where (or pattern patterns*) guards*) body)")
-    local function match_2a(val, ...)
-      return case_impl(true, val, ...)
-    end
-    utils['fennel-module'].metadata:setall(match_2a, "fnl/arglist", {"val", "..."}, "fnl/docstring", "Perform pattern matching on val, automatically pinning variables in scope.\n\nSyntax:\n\n(match expression\n  pattern body\n  (where pattern guards*) body\n  (where (or pattern patterns*) guards*) body)")
-    local function case_try_step(how, expr, _else, pattern, body, ...)
-      if ((nil == pattern) and (pattern == body)) then
-        return expr
-      else
-        return setmetatable({filename="src/fennel/match.fnl", line=343, bytestart=15577, setmetatable({filename="src/fennel/match.fnl", line=343, bytestart=15578, sym('fn', nil, {quoted=true, filename="src/fennel/match.fnl", line=343}), setmetatable({_VARARG}, {filename="src/fennel/match.fnl", line=343}), setmetatable({filename="src/fennel/match.fnl", line=344, bytestart=15598, how, _VARARG, pattern, case_try_step(how, body, _else, ...), unpack(_else)}, getmetatable(list()))}, getmetatable(list())), expr}, getmetatable(list()))
-      end
-    end
-    utils['fennel-module'].metadata:setall(case_try_step, "fnl/arglist", {"how", "expr", "else", "pattern", "body", "..."})
-    local function case_try_impl(how, expr, pattern, body, ...)
-      local clauses = {pattern, body, ...}
-      local last = clauses[#clauses]
-      local catch = nil
-      if (_G["list?"](last) and _G["sym?"](last[1], "catch")) then
-        local _42_ = table.remove(clauses)
-        local _ = _42_[1]
-        local e = {(table.unpack or unpack)(_42_, 2)}
-        catch = e
-      else
-        catch = {sym('__43_', nil, {filename="src/fennel/match.fnl", line=354}), _VARARG}
-      end
-      assert((0 == math.fmod(#clauses, 2)), "expected every pattern to have a body")
-      assert((0 == math.fmod(#catch, 2)), "expected every catch pattern to have a body")
-      return case_try_step(how, expr, catch, unpack(clauses))
-    end
-    utils['fennel-module'].metadata:setall(case_try_impl, "fnl/arglist", {"how", "expr", "pattern", "body", "..."})
-    local function case_try_2a(expr, pattern, body, ...)
-      return case_try_impl(sym('case', nil, {quoted=true, filename="src/fennel/match.fnl", line=372}), expr, pattern, body, ...)
-    end
-    utils['fennel-module'].metadata:setall(case_try_2a, "fnl/arglist", {"expr", "pattern", "body", "..."}, "fnl/docstring", "Perform chained pattern matching for a sequence of steps which might fail.\n\nThe values from the initial expression are matched against the first pattern.\nIf they match, the first body is evaluated and its values are matched against\nthe second pattern, etc.\n\nIf there is a (catch pat1 body1 pat2 body2 ...) form at the end, any mismatch\nfrom the steps will be tried against these patterns in sequence as a fallback\njust like a normal match. If there is no catch, the mismatched values will be\nreturned as the value of the entire expression.")
-    local function match_try_2a(expr, pattern, body, ...)
-      return case_try_impl(sym('match', nil, {quoted=true, filename="src/fennel/match.fnl", line=385}), expr, pattern, body, ...)
-    end
-    utils['fennel-module'].metadata:setall(match_try_2a, "fnl/arglist", {"expr", "pattern", "body", "..."}, "fnl/docstring", "Perform chained pattern matching for a sequence of steps which might fail.\n\nThe values from the initial expression are matched against the first pattern.\nIf they match, the first body is evaluated and its values are matched against\nthe second pattern, etc.\n\nIf there is a (catch pat1 body1 pat2 body2 ...) form at the end, any mismatch\nfrom the steps will be tried against these patterns in sequence as a fallback\njust like a normal match. If there is no catch, the mismatched values will be\nreturned as the value of the entire expression.")
-    return {["case-try"] = case_try_2a, ["match-try"] = match_try_2a, case = case_2a, match = match_2a}
-    ]===], env)
   end
-  return mod
-end
-fennel = require("fennel")
-local _915_ = require("fennel.utils")
-local pack = _915_["pack"]
-local unpack = _915_["unpack"]
-local help = "Usage: fennel [FLAG] [FILE]\n\nRun Fennel, a Lisp programming language for the Lua runtime.\n\n  --repl                   : Command to launch an interactive REPL session\n  -c, --compile FILES      : Command to AOT compile files, writing Lua to stdout\n  -e, --eval SOURCE        : Command to evaluate source code and print result\n\n  --correlate              : Make Lua output line numbers try to match Fennel's\n  -l, --load FILE          : Load the specified FILE before executing command\n  --no-compiler-sandbox    : Don't limit compiler environment to minimal sandbox\n  --compile-binary FILE    : Compile FILE to standalone binary OUT\n      OUT LUA_LIB LUA_DIR\n  --compile-binary --help  : Display further help for compiling binaries\n  --add-package-path PATH  : Add PATH to package.path for finding Lua modules\n  --add-package-cpath PATH : Add PATH to package.cpath for finding Lua modules\n  --add-fennel-path PATH   : Add PATH to fennel.path for finding Fennel modules\n  --add-macro-path PATH    : Add PATH to fennel.macro-path for macro modules\n  --globals G1[,G2...]     : Allow these globals in addition to standard ones\n  --globals-only G1[,G2]   : Same as above, but exclude standard ones\n  --assert-as-repl         : Replace assert calls with assert-repl\n  --require-as-include     : Inline required modules in the output\n  --to-be-closed           : Use to-be-closed vars in with-open (Lua 5.4+ only)\n  --lambda-as-fn           : Replace lambda function definitions with fn\n  --skip-include M1[,M2]   : Omit certain modules from output when included\n  --use-bit-lib            : Use LuaJITs bit library instead of operators\n  --metadata               : Enable function metadata, even in compiled output\n  --no-metadata            : Disable function metadata, even in REPL\n  --lua LUA_EXE            : Run in a child process with LUA_EXE\n  --plugin FILE            : Activate the compiler plugin in FILE\n  --raw-errors             : Disable friendly compile error reporting\n  --no-searcher            : Skip installing package.searchers entry\n  --no-fennelrc            : Skip loading ~/.fennelrc when launching REPL\n  --keywords K1[,K2...]    : Treat these symbols as reserved Lua keywords\n\n  -h, --help               : Display this text\n  -v, --version            : Show version\n\nGlobals are not checked when doing AOT (ahead-of-time) compilation unless\nthe --globals-only or --globals flag is provided. Use --globals \"*\" to disable\nstrict globals checking in other contexts.\n\nMetadata is typically considered a development feature and is not recommended\nfor production. It is used for docstrings and enabled by default in the REPL.\n\nWhen not given a command, runs the file given as the first argument.\nWhen given neither command nor file, launches a REPL.\n\nUse the NO_COLOR environment variable to disable escape codes in error messages.\n\nIf ~/.fennelrc exists, it will be loaded before launching a REPL."
-local options = {keywords = {}, plugins = {}}
-local function dosafely(f, ...)
-  local args = {...}
-  local result = nil
-  local function _916_()
-    return f(unpack(args))
-  end
-  result = pack(xpcall(_916_, fennel.traceback))
-  if not result[1] then
-    do end (io.stderr):write((tostring(result[2]) .. "\n"))
-    os.exit(1)
-  end
-  return unpack(result, 2, result.n)
-end
-local function allow_globals(names, actual_globals)
-  if (names == "*") then
-    options.allowedGlobals = false
-    return nil
-  else
+  utils['fennel-module'].metadata:setall(count_case_multival, "fnl/arglist", {"pattern"}, "fnl/docstring", "Identify the amount of multival values that a pattern requires.")
+  local function case_count_syms(clauses)
+    local patterns = nil
     do
       local tbl_17_ = {}
       local i_18_ = #tbl_17_
-      for g in names:gmatch("([^,]+),?") do
-        local val_19_ = g
+      for i = 1, #clauses, 2 do
+        local val_19_ = clauses[i]
         if (nil ~= val_19_) then
           i_18_ = (i_18_ + 1)
           tbl_17_[i_18_] = val_19_
         end
       end
-      options.allowedGlobals = tbl_17_
+      patterns = tbl_17_
     end
-    for global_name in pairs(actual_globals) do
-      table.insert(options.allowedGlobals, global_name)
+    local longest = 0
+    for _, pattern in ipairs(patterns) do
+      longest = math.max(longest, count_case_multival(pattern))
     end
-    return nil
+    return longest
   end
-end
-local function handle_load(i)
-  local file = table.remove(arg, (i + 1))
-  dosafely(fennel.dofile, file, options)
-  return table.remove(arg, i)
-end
-local function handle_lua(i)
-  table.remove(arg, i)
-  local tgt_lua = table.remove(arg, i)
-  local cmd = {string.format("%s %s", tgt_lua, (arg[0] or "fennel"))}
-  for i0 = 1, #arg do
-    table.insert(cmd, string.format("%q", arg[i0]))
-  end
-  if (nil == arg[-1]) then
-    do end (io.stderr):write("WARNING: --lua argument only works from script, not binary.\n")
-  end
-  local _921_0, _922_0 = os.execute(table.concat(cmd, " "))
-  if (((_921_0 == true) and (_922_0 == "exit")) or (_921_0 == 0)) then
-    return os.exit(0)
-  else
-    local _ = _921_0
-    return os.exit(1)
-  end
-end
-for i = #arg, 1, -1 do
-  local _924_0 = arg[i]
-  if (_924_0 == "--lua") then
-    handle_lua(i)
-  end
-end
-local function load_plugin(filename)
-  local opts = {["compiler-env"] = _G, env = "_COMPILER", useMetadata = true}
-  if (".lua" == filename:sub(-4)) then
-    return fennel["load-code"](assert(io.open(filename, "rb")):read("*a"), require("fennel.specials")["make-compiler-env"](nil, fennel.scope(), nil, opts), filename)()
-  else
-    return fennel.dofile(filename, opts)
-  end
-end
-do
-  local commands = {["-"] = true, ["--compile"] = true, ["--compile-binary"] = true, ["--eval"] = true, ["--help"] = true, ["--repl"] = true, ["--version"] = true, ["-c"] = true, ["-e"] = true, ["-h"] = true, ["-v"] = true}
-  local i = 1
-  while (arg[i] and not options["ignore-options"]) do
-    local _927_0 = arg[i]
-    if (_927_0 == "--no-searcher") then
-      options["no-searcher"] = true
-      table.remove(arg, i)
-    elseif (_927_0 == "--indent") then
-      options.indent = table.remove(arg, (i + 1))
-      if (options.indent == "false") then
-        options.indent = false
+  utils['fennel-module'].metadata:setall(case_count_syms, "fnl/arglist", {"clauses"}, "fnl/docstring", "Find the length of the largest multi-valued clause")
+  local function maybe_optimize_table(val, clauses)
+    local _33_
+    do
+      local all = _G["sequence?"](val)
+      for i = 1, #clauses, 2 do
+        if not all then break end
+        local function _34_()
+          local all2 = next(clauses[i])
+          for _, d in ipairs(clauses[i]) do
+            if not all2 then break end
+            all2 = (all2 and (not _G["sym?"](d) or not tostring(d):find("^&")))
+          end
+          return all2
+        end
+        all = (_G["sequence?"](clauses[i]) and _34_())
       end
-      table.remove(arg, i)
-    elseif (_927_0 == "--add-package-path") then
-      local entry = table.remove(arg, (i + 1))
-      package.path = (entry .. ";" .. package.path)
-      table.remove(arg, i)
-    elseif (_927_0 == "--add-package-cpath") then
-      local entry = table.remove(arg, (i + 1))
-      package.cpath = (entry .. ";" .. package.cpath)
-      table.remove(arg, i)
-    elseif (_927_0 == "--add-fennel-path") then
-      local entry = table.remove(arg, (i + 1))
-      fennel.path = (entry .. ";" .. fennel.path)
-      table.remove(arg, i)
-    elseif (_927_0 == "--add-macro-path") then
-      local entry = table.remove(arg, (i + 1))
-      fennel["macro-path"] = (entry .. ";" .. fennel["macro-path"])
-      table.remove(arg, i)
-    elseif (_927_0 == "--load") then
-      handle_load(i)
-    elseif (_927_0 == "-l") then
-      handle_load(i)
-    elseif (_927_0 == "--no-fennelrc") then
-      options.fennelrc = false
-      table.remove(arg, i)
-    elseif (_927_0 == "--correlate") then
-      options.correlate = true
-      table.remove(arg, i)
-    elseif (_927_0 == "--globals") then
-      allow_globals(table.remove(arg, (i + 1)), _G)
-      table.remove(arg, i)
-    elseif (_927_0 == "--globals-only") then
-      allow_globals(table.remove(arg, (i + 1)), {})
-      table.remove(arg, i)
-    elseif (_927_0 == "--require-as-include") then
-      options.requireAsInclude = true
-      table.remove(arg, i)
-    elseif (_927_0 == "--to-be-closed") then
-      options.toBeClosed = true
-      table.remove(arg, i)
-    elseif (_927_0 == "--assert-as-repl") then
-      options.assertAsRepl = true
-      table.remove(arg, i)
-    elseif (_927_0 == "--lambda-as-fn") then
-      options.lambdaAsFn = true
-      table.remove(arg, i)
-    elseif (_927_0 == "--skip-include") then
-      local skip_names = table.remove(arg, (i + 1))
-      local skip = nil
-      do
+      _33_ = all
+    end
+    if _33_ then
+      local function _35_()
         local tbl_17_ = {}
         local i_18_ = #tbl_17_
-        for m in skip_names:gmatch("([^,]+)") do
-          local val_19_ = m
+        for i = 1, #clauses do
+          local val_19_ = nil
+          if (1 == (i % 2)) then
+            val_19_ = list(unpack(clauses[i]))
+          else
+            val_19_ = clauses[i]
+          end
           if (nil ~= val_19_) then
             i_18_ = (i_18_ + 1)
             tbl_17_[i_18_] = val_19_
           end
         end
-        skip = tbl_17_
+        return tbl_17_
       end
-      options.skipInclude = skip
-      table.remove(arg, i)
-    elseif (_927_0 == "--use-bit-lib") then
-      options.useBitLib = true
-      table.remove(arg, i)
-    elseif (_927_0 == "--metadata") then
-      options.useMetadata = true
-      table.remove(arg, i)
-    elseif (_927_0 == "--no-metadata") then
-      options.useMetadata = false
-      table.remove(arg, i)
-    elseif (_927_0 == "--no-compiler-sandbox") then
-      options["compiler-env"] = _G
-      table.remove(arg, i)
-    elseif (_927_0 == "--raw-errors") then
-      options.unfriendly = true
-      table.remove(arg, i)
-    elseif (_927_0 == "--plugin") then
-      local plugin = load_plugin(table.remove(arg, (i + 1)))
-      table.insert(options.plugins, 1, plugin)
-      table.remove(arg, i)
-    elseif (_927_0 == "--keywords") then
-      for keyword in string.gmatch(table.remove(arg, (i + 1)), "[^,]+") do
-        options.keywords[keyword] = true
-      end
-      table.remove(arg, i)
+      return setmetatable({filename="src/fennel/match.fnl", line=291, bytestart=13670, sym('values', nil, {quoted=true, filename="src/fennel/match.fnl", line=291}), unpack(val)}, getmetatable(list())), _35_()
     else
-      local _ = _927_0
-      if not commands[arg[i]] then
-        options["ignore-options"] = true
-        i = (i + 1)
-      end
-      i = (i + 1)
+      return val, clauses
     end
   end
-end
-local searcher_opts = {}
-if not options["no-searcher"] then
-  for k, v in pairs(options) do
-    searcher_opts[k] = v
-  end
-  table.insert((package.loaders or package.searchers), fennel["make-searcher"](searcher_opts))
-end
-local function load_initfile()
-  local home = (os.getenv("HOME") or "/")
-  local xdg_config_home = (os.getenv("XDG_CONFIG_HOME") or (home .. "/.config"))
-  local xdg_initfile = (xdg_config_home .. "/fennel/fennelrc")
-  local home_initfile = (home .. "/.fennelrc")
-  local init = io.open(xdg_initfile, "rb")
-  local init_filename = nil
-  if init then
-    init_filename = xdg_initfile
-  else
-    init_filename = home_initfile
-  end
-  local init0 = (init or io.open(home_initfile, "rb"))
-  if init0 then
-    init0:close()
-    return dosafely(fennel.dofile, init_filename, options, options, fennel)
-  end
-end
-local function repl()
-  local readline_3f = (("dumb" ~= os.getenv("TERM")) and pcall(require, "readline"))
-  local welcome = {("Welcome to " .. fennel["runtime-version"]() .. "!"), "Use ,help to see available commands."}
-  searcher_opts.useMetadata = (false ~= options.useMetadata)
-  if (false ~= options.fennelrc) then
-    options.fennelrc = load_initfile
-  end
-  if (not readline_3f and ("dumb" ~= os.getenv("TERM"))) then
-    table.insert(welcome, ("Try installing readline via luarocks for a " .. "better repl experience."))
-  end
-  options.message = table.concat(welcome, "\n")
-  return fennel.repl(options)
-end
-local function eval(form)
-  local _937_
-  if (form == "-") then
-    _937_ = (io.stdin):read("*a")
-  else
-    _937_ = form
-  end
-  return print(dosafely(fennel.eval, _937_, options))
-end
-local function compile(files)
-  for _, filename in ipairs(files) do
-    options.filename = filename
-    local f = nil
-    if (filename == "-") then
-      f = io.stdin
+  utils['fennel-module'].metadata:setall(maybe_optimize_table, "fnl/arglist", {"val", "clauses"})
+  local function case_impl(match_3f, init_val, ...)
+    assert((init_val ~= nil), "missing subject")
+    assert((0 == math.fmod(select("#", ...), 2)), "expected even number of pattern/body pairs")
+    assert((0 ~= select("#", ...)), "expected at least one pattern/body pair")
+    local val, clauses = maybe_optimize_table(init_val, {...})
+    local vals_count = case_count_syms(clauses)
+    if ((vals_count == 1) and not _G["varg?"](val) and utils["idempotent-expr?"](val)) then
+      return case_condition(list(val), clauses, match_3f, _G["table?"](init_val))
     else
-      f = assert(io.open(filename, "rb"))
-    end
-    do
-      local _940_0, _941_0 = nil, nil
-      local function _942_()
-        return fennel["compile-string"](f:read("*a"), options)
+      local vals = nil
+      do
+        local tbl_17_ = list()
+        local i_18_ = #tbl_17_
+        for _ = 1, vals_count do
+          local val_19_ = gensym("case")
+          if (nil ~= val_19_) then
+            i_18_ = (i_18_ + 1)
+            tbl_17_[i_18_] = val_19_
+          end
+        end
+        vals = tbl_17_
       end
-      _940_0, _941_0 = xpcall(_942_, fennel.traceback)
-      if ((_940_0 == true) and (nil ~= _941_0)) then
-        local val = _941_0
-        print(val)
-      elseif (true and (nil ~= _941_0)) then
-        local _0 = _940_0
-        local msg = _941_0
-        do end (io.stderr):write((msg .. "\n"))
-        os.exit(1)
-      end
+      return list(sym('let', nil, {quoted=true, filename="src/fennel/match.fnl", line=312}), {vals, val}, case_condition(vals, clauses, match_3f, _G["table?"](init_val)))
     end
-    f:close()
   end
-  return nil
-end
-local _944_0 = arg
-local function _945_(...)
-  return (0 == #arg)
-end
-if ((_G.type(_944_0) == "table") and _945_(...)) then
-  return repl()
-elseif ((_G.type(_944_0) == "table") and (_944_0[1] == "--repl")) then
-  return repl()
-elseif ((_G.type(_944_0) == "table") and (_944_0[1] == "--compile")) then
-  local files = {select(2, (table.unpack or _G.unpack)(_944_0))}
-  return compile(files)
-elseif ((_G.type(_944_0) == "table") and (_944_0[1] == "-c")) then
-  local files = {select(2, (table.unpack or _G.unpack)(_944_0))}
-  return compile(files)
-elseif ((_G.type(_944_0) == "table") and (_944_0[1] == "--compile-binary") and (nil ~= _944_0[2]) and (nil ~= _944_0[3]) and (nil ~= _944_0[4]) and (nil ~= _944_0[5])) then
-  local filename = _944_0[2]
-  local out = _944_0[3]
-  local static_lua = _944_0[4]
-  local lua_include_dir = _944_0[5]
-  local args = {select(6, (table.unpack or _G.unpack)(_944_0))}
-  local bin = require("fennel.binary")
-  options.filename = filename
-  options.requireAsInclude = true
-  return bin.compile(filename, out, static_lua, lua_include_dir, options, args)
-elseif ((_G.type(_944_0) == "table") and (_944_0[1] == "--compile-binary")) then
-  local cmd = (arg[0] or "fennel")
-  return print((require("fennel.binary").help):format(cmd, cmd, cmd))
-elseif ((_G.type(_944_0) == "table") and (_944_0[1] == "--eval") and (nil ~= _944_0[2])) then
-  local form = _944_0[2]
-  return eval(form)
-elseif ((_G.type(_944_0) == "table") and (_944_0[1] == "-e") and (nil ~= _944_0[2])) then
-  local form = _944_0[2]
-  return eval(form)
-else
-  local function _976_(...)
-    local a = _944_0[1]
-    return ((a == "-v") or (a == "--version"))
+  utils['fennel-module'].metadata:setall(case_impl, "fnl/arglist", {"match?", "init-val", "..."}, "fnl/docstring", "The shared implementation of case and match.")
+  local function case_2a(val, ...)
+    return case_impl(false, val, ...)
   end
-  if (((_G.type(_944_0) == "table") and (nil ~= _944_0[1])) and _976_(...)) then
-    local a = _944_0[1]
-    return print(fennel["runtime-version"]())
-  elseif ((_G.type(_944_0) == "table") and (_944_0[1] == "--help")) then
-    return print(help)
-  elseif ((_G.type(_944_0) == "table") and (_944_0[1] == "-h")) then
-    return print(help)
-  elseif ((_G.type(_944_0) == "table") and (_944_0[1] == "-")) then
-    return dosafely(fennel.eval, (io.stdin):read("*a"))
-  elseif ((_G.type(_944_0) == "table") and (nil ~= _944_0[1])) then
-    local filename = _944_0[1]
-    local args = {select(2, (table.unpack or _G.unpack)(_944_0))}
-    arg[-2] = arg[-1]
-    arg[-1] = arg[0]
-    arg[0] = table.remove(arg, 1)
-    return dosafely(fennel.dofile, filename, options, unpack(args))
+  utils['fennel-module'].metadata:setall(case_2a, "fnl/arglist", {"val", "..."}, "fnl/docstring", "Perform pattern matching on val. See reference for details.\n\nSyntax:\n\n(case data-expression\n  pattern body\n  (where pattern guards*) body\n  (where (or pattern patterns*) guards*) body)")
+  local function match_2a(val, ...)
+    return case_impl(true, val, ...)
   end
+  utils['fennel-module'].metadata:setall(match_2a, "fnl/arglist", {"val", "..."}, "fnl/docstring", "Perform pattern matching on val, automatically pinning variables in scope.\n\nSyntax:\n\n(match expression\n  pattern body\n  (where pattern guards*) body\n  (where (or pattern patterns*) guards*) body)")
+  local function case_try_step(how, expr, _else, pattern, body, ...)
+    if ((nil == pattern) and (pattern == body)) then
+      return expr
+    else
+      return setmetatable({filename="src/fennel/match.fnl", line=343, bytestart=15577, setmetatable({filename="src/fennel/match.fnl", line=343, bytestart=15578, sym('fn', nil, {quoted=true, filename="src/fennel/match.fnl", line=343}), setmetatable({_VARARG}, {filename="src/fennel/match.fnl", line=343}), setmetatable({filename="src/fennel/match.fnl", line=344, bytestart=15598, how, _VARARG, pattern, case_try_step(how, body, _else, ...), unpack(_else)}, getmetatable(list()))}, getmetatable(list())), expr}, getmetatable(list()))
+    end
+  end
+  utils['fennel-module'].metadata:setall(case_try_step, "fnl/arglist", {"how", "expr", "else", "pattern", "body", "..."})
+  local function case_try_impl(how, expr, pattern, body, ...)
+    local clauses = {pattern, body, ...}
+    local last = clauses[#clauses]
+    local catch = nil
+    if (_G["list?"](last) and _G["sym?"](last[1], "catch")) then
+      local _42_ = table.remove(clauses)
+      local _ = _42_[1]
+      local e = {(table.unpack or unpack)(_42_, 2)}
+      catch = e
+    else
+      catch = {sym('__43_', nil, {filename="src/fennel/match.fnl", line=354}), _VARARG}
+    end
+    assert((0 == math.fmod(#clauses, 2)), "expected every pattern to have a body")
+    assert((0 == math.fmod(#catch, 2)), "expected every catch pattern to have a body")
+    return case_try_step(how, expr, catch, unpack(clauses))
+  end
+  utils['fennel-module'].metadata:setall(case_try_impl, "fnl/arglist", {"how", "expr", "pattern", "body", "..."})
+  local function case_try_2a(expr, pattern, body, ...)
+    return case_try_impl(sym('case', nil, {quoted=true, filename="src/fennel/match.fnl", line=372}), expr, pattern, body, ...)
+  end
+  utils['fennel-module'].metadata:setall(case_try_2a, "fnl/arglist", {"expr", "pattern", "body", "..."}, "fnl/docstring", "Perform chained pattern matching for a sequence of steps which might fail.\n\nThe values from the initial expression are matched against the first pattern.\nIf they match, the first body is evaluated and its values are matched against\nthe second pattern, etc.\n\nIf there is a (catch pat1 body1 pat2 body2 ...) form at the end, any mismatch\nfrom the steps will be tried against these patterns in sequence as a fallback\njust like a normal match. If there is no catch, the mismatched values will be\nreturned as the value of the entire expression.")
+  local function match_try_2a(expr, pattern, body, ...)
+    return case_try_impl(sym('match', nil, {quoted=true, filename="src/fennel/match.fnl", line=385}), expr, pattern, body, ...)
+  end
+  utils['fennel-module'].metadata:setall(match_try_2a, "fnl/arglist", {"expr", "pattern", "body", "..."}, "fnl/docstring", "Perform chained pattern matching for a sequence of steps which might fail.\n\nThe values from the initial expression are matched against the first pattern.\nIf they match, the first body is evaluated and its values are matched against\nthe second pattern, etc.\n\nIf there is a (catch pat1 body1 pat2 body2 ...) form at the end, any mismatch\nfrom the steps will be tried against these patterns in sequence as a fallback\njust like a normal match. If there is no catch, the mismatched values will be\nreturned as the value of the entire expression.")
+  return {["case-try"] = case_try_2a, ["match-try"] = match_try_2a, case = case_2a, match = match_2a}
+  ]===], env)
 end
+return mod

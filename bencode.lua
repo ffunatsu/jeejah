@@ -1,99 +1,156 @@
-local unpack = unpack or table.unpack
-local encode, decode
+-- Minimal Bencode encoder/decoder for nREPL (Lua 5.1 - 5.4 & LuaJIT compatible)
+local M = {}
 
-local function decode_list(str, t, total_len)
-   -- print("  list", str, lume.serialize(t))
-   if(str:sub(1,1) == "e") then return t, total_len + 1 end
-   local value, v_len = decode(str)
-   if(not value) then return value, v_len end
-   table.insert(t, value)
-   total_len = total_len + v_len
-   return decode_list(str:sub(v_len + 1), t, total_len)
-end
+local function decode_at(str, pos)
+   local len = #str
+   if pos > len then
+      return nil, nil, "incomplete"
+   end
 
-local function decode_table(str, t, total_len)
-   -- print("  table", str, lume.serialize(t))
-   if(str:sub(1,1) == "e") then return t, total_len + 1 end
-   local key, k_len = decode(str)
-   if(not key) then return key, k_len end
-   local value, v_len = decode(str:sub(k_len+1))
-   if(not value) then return value, v_len end
-   local end_pos = 1 + k_len + v_len
-   t[key] = value
-   total_len = total_len + k_len + v_len
-   return decode_table(str:sub(end_pos), t, total_len)
-end
-
-function decode(str)
-   -- print("decoding", str)
-   if(str:sub(1,1) == "l") then
-      return decode_list(str:sub(2), {}, 1)
-   elseif(str:sub(1,1) == "d") then
-      return decode_table(str:sub(2), {}, 1)
-   elseif(str:sub(1,1) == "i") then
-      -- print("  number", tonumber(str:sub(2, str:find("e") - 1)))
-      return(tonumber(str:sub(2, str:find("e") - 1))), str:find("e")
-   elseif(str:match("[0-9]+")) then
-      local num_str = str:match("[0-9]+")
-      local beginning_of_string = #num_str + 2
-      local str_len = tonumber(num_str)
-      local total_len = beginning_of_string + str_len - 1
-      -- print("  string", str:sub(beginning_of_string))
-      return str:sub(beginning_of_string, total_len), total_len
+   local ch = str:sub(pos, pos)
+   if ch == "i" then
+      local e_pos = str:find("e", pos + 1, true)
+      if not e_pos then
+         return nil, nil, "incomplete"
+      end
+      local num = tonumber(str:sub(pos + 1, e_pos - 1))
+      if not num then
+         return nil, nil, "invalid integer"
+      end
+      return num, e_pos + 1
+   elseif ch == "l" then
+      local list = {}
+      local cur = pos + 1
+      while true do
+         if cur > len then
+            return nil, nil, "incomplete"
+         end
+         if str:sub(cur, cur) == "e" then
+            return list, cur + 1
+         end
+         local val, next_pos, err = decode_at(str, cur)
+         if err then
+            return nil, nil, err
+         end
+         list[#list + 1] = val
+         cur = next_pos
+      end
+   elseif ch == "d" then
+      local dict = {}
+      local cur = pos + 1
+      while true do
+         if cur > len then
+            return nil, nil, "incomplete"
+         end
+         if str:sub(cur, cur) == "e" then
+            return dict, cur + 1
+         end
+         local key, next_pos, err = decode_at(str, cur)
+         if err then
+            return nil, nil, err
+         end
+         local val, val_next, verr = decode_at(str, next_pos)
+         if verr then
+            return nil, nil, verr
+         end
+         dict[key] = val
+         cur = val_next
+      end
+   elseif ch:match("%d") then
+      local colon = str:find(":", pos, true)
+      if not colon then
+         return nil, nil, "incomplete"
+      end
+      local slen = tonumber(str:sub(pos, colon - 1))
+      if not slen then
+         return nil, nil, "invalid string length"
+      end
+      local start_pos = colon + 1
+      local end_pos = start_pos + slen - 1
+      if end_pos > len then
+         return nil, nil, "incomplete"
+      end
+      return str:sub(start_pos, end_pos), end_pos + 1
    else
-      return false, "Could not parse "..str
+      return nil, nil, "invalid bencode prefix: " .. ch
    end
 end
 
-local function decode_all(str, already)
-   local decoded, len_or_err = decode(str)
-   if(not decoded) then return decoded, len_or_err, already end
-   already = already or {}
-   table.insert(already, decoded)
-   if(decoded and #str == len_or_err) then
-      return already
-   elseif(decoded) then
-      return decode_all(str:sub(len_or_err + 1), already)
+function M.decode(str)
+   local val, next_pos, err = decode_at(str, 1)
+   if err then
+      return nil, err
+   end
+   return val, next_pos - 1
+end
+
+function M.decode_all(str)
+   local results = {}
+   local pos = 1
+   local len = #str
+   while pos <= len do
+      local val, next_pos, err = decode_at(str, pos)
+      if err == "incomplete" then
+         return results, str:sub(pos)
+      elseif err then
+         return nil, err
+      end
+      results[#results + 1] = val
+      pos = next_pos
+   end
+   return results, ""
+end
+
+local function is_array(t)
+   local count = 0
+   for k in pairs(t) do
+      if type(k) ~= "number" or k < 1 or math.floor(k) ~= k then
+         return false
+      end
+      count = count + 1
+   end
+   return count == #t and count > 0
+end
+
+function M.encode(x)
+   local t = type(x)
+   if t == "string" then
+      return #x .. ":" .. x
+   elseif t == "number" then
+      return "i" .. tostring(math.floor(x)) .. "e"
+   elseif t == "boolean" then
+      return x and "i1e" or "i0e"
+   elseif t == "table" then
+      if is_array(x) then
+         local parts = { "l" }
+         for i = 1, #x do
+            local v, err = M.encode(x[i])
+            if not v then return nil, err end
+            parts[#parts + 1] = v
+         end
+         parts[#parts + 1] = "e"
+         return table.concat(parts)
+      else
+         local keys = {}
+         for k in pairs(x) do
+            keys[#keys + 1] = tostring(k)
+         end
+         table.sort(keys)
+         local parts = { "d" }
+         for _, k in ipairs(keys) do
+            local ek, err1 = M.encode(k)
+            if not ek then return nil, err1 end
+            local ev, err2 = M.encode(x[k])
+            if not ev then return nil, err2 end
+            parts[#parts + 1] = ek
+            parts[#parts + 1] = ev
+         end
+         parts[#parts + 1] = "e"
+         return table.concat(parts)
+      end
    else
-      return false, len_or_err
+      return nil, "cannot bencode type: " .. t
    end
 end
 
-local function encode_str(s) return #s .. ":" .. s end
-local function encode_int(n) return "i" .. tostring(n) .. "e" end
-
-local function encode_table(t)
-   local s, keys = "d", {}
-   for k in pairs(t) do table.insert(keys, k) end
-   table.sort(keys)
-   for _,k in ipairs(keys) do s = s .. encode(k) .. encode(t[k]) end
-   return s .. "e"
-end
-
-local function encode_list(l)
-   local s = "l"
-   for _,x in ipairs(l) do s = s .. encode(x) end
-   return s .. "e"
-end
-
-local function count(tbl)
-   local i = 0
-   for _ in pairs(tbl) do i = i + 1 end
-   return i
-end
-
-function encode(x)
-   if(type(x) == "table" and select("#", unpack(x)) == count(x)) then
-      return encode_list(x)
-   elseif(type(x) == "table") then
-      return encode_table(x)
-   elseif(type(x) == "number" and math.floor(x) == x) then
-      return encode_int(x)
-   elseif(type(x) == "string") then
-      return encode_str(x)
-   else
-      return false, "Could not encode " .. type(x) .. ": " .. tostring(x)
-   end
-end
-
-return {decode=decode, decode_all=decode_all, encode=encode}
+return M
